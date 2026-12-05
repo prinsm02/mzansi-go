@@ -18,12 +18,14 @@ import Profile from './src/screens/Profile.tsx';
 import Events from './src/screens/Events.tsx';
 import Stats from './src/screens/Stats.tsx';
 import Splash from './src/screens/Splash.tsx';
+import RoutePlanner from './src/screens/RoutePlanner.tsx';
+import { loadRoutes, setActiveRoute } from './src/lib/savedRoutes.ts';
 import * as SplashScreen from 'expo-splash-screen';
 import type { Sport } from './src/lib/geo.ts';
 
 type Route =
   | { name: 'loading' } | { name: 'wizard' } | { name: 'home' } | { name: 'live' } | { name: 'history' }
-  | { name: 'pool' } | { name: 'settings' } | { name: 'profile' } | { name: 'events' } | { name: 'stats' } | { name: 'session'; id: string; fresh?: boolean };
+  | { name: 'pool' } | { name: 'settings' } | { name: 'profile' } | { name: 'events' } | { name: 'stats' } | { name: 'planner' } | { name: 'session'; id: string; fresh?: boolean };
 
 export default function App() {
   const [route, setRoute] = useState<Route>({ name: 'loading' });
@@ -61,6 +63,7 @@ export default function App() {
       SplashScreen.hideAsync().catch(() => {}); // native splash off; our logo screen takes over
       const s = await loadSettings();
       await loadHistory();
+      await loadRoutes();
       // A session still open means the app was closed mid-run: GPS restarts straight away.
       const resumed = s.setupDone ? await restore() : false;
       // keep the logo on screen for about 3 seconds in total
@@ -74,7 +77,8 @@ export default function App() {
     return () => sub.remove();
   }, []);
 
-  const startSport = async (sport: Sport) => {
+  // withRoute = started from the route planner: the chosen route stays as the guide line on the live screen.
+  const startSport = async (sport: Sport, withRoute = false) => {
     const perm = await ensurePermissions();
     if (perm === 'denied') {
       Alert.alert('Location is off', 'Allow location for Mzansi Go in iPhone Settings to record.');
@@ -83,6 +87,7 @@ export default function App() {
     if (perm === 'whenInUse' && !getSettings().keepScreenOn) {
       Alert.alert('Screen-locked recording needs "Always"', 'Set iPhone Settings > Mzansi Go > Location to "Always". Until then keep the screen on during the session.');
     }
+    if (!withRoute) await setActiveRoute(null);
     await start(sport);
     setRoute({ name: 'live' });
   };
@@ -110,7 +115,7 @@ export default function App() {
           <View style={{ width, height: pageH || undefined }}>
             <Home onStart={startSport} onPool={() => setRoute({ name: 'pool' })} onHistory={toHistory}
               onSettings={() => setRoute({ name: 'settings' })} onProfile={() => setRoute({ name: 'profile' })} onEvents={() => setRoute({ name: 'events' })}
-              onStats={() => setRoute({ name: 'stats' })} onBackToLive={() => setRoute({ name: 'live' })}
+              onStats={() => setRoute({ name: 'stats' })} onRoutes={() => setRoute({ name: 'planner' })} onBackToLive={() => setRoute({ name: 'live' })}
               onSync={uploadNow} syncNote={syncNote} />
           </View>
           <View style={{ width, height: pageH || undefined }}>
@@ -121,7 +126,7 @@ export default function App() {
       break;
     }
     case 'live':
-      screen = <LiveScreen onBack={() => setRoute({ name: 'home' })} onFinished={(id) => { if (id) uploadLater(); setRoute(id ? { name: 'session', id, fresh: true } : { name: 'home' }); }} />;
+      screen = <LiveScreen onBack={() => setRoute({ name: 'home' })} onFinished={(id) => { setActiveRoute(null); if (id) uploadLater(); setRoute(id ? { name: 'session', id, fresh: true } : { name: 'home' }); }} />;
       break;
     case 'session':
       screen = <SessionScreen key={route.id} id={route.id} fresh={route.fresh} onClose={goHome} />;
@@ -137,6 +142,9 @@ export default function App() {
       break;
     case 'stats':
       screen = <Stats onBack={goHome} />;
+      break;
+    case 'planner':
+      screen = <RoutePlanner onBack={goHome} onStart={(sp) => startSport(sp, true)} />;
       break;
     case 'settings':
       screen = (
