@@ -5,7 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { C, T } from './kit.tsx';
 import { getSettings } from '../lib/settings.ts';
 
-export type PanelTarget = 'profile' | 'events' | 'stats' | 'history' | 'settings' | 'sync';
+export type PanelTarget = 'profile' | 'events' | 'stats' | 'history' | 'routes' | 'settings' | 'sync';
 
 export default function SidePanel({ open, onClose, onGo }: { open: boolean; onClose: () => void; onGo: (t: PanelTarget) => void }) {
   const x = useRef(new Animated.Value(-300)).current;
@@ -18,6 +18,7 @@ export default function SidePanel({ open, onClose, onGo }: { open: boolean; onCl
     { key: 'events', label: 'Events', sub: s.events.length ? `${s.events.length} of yours + what is coming up` : 'Your races + what is coming up' },
     { key: 'stats', label: 'Stats', sub: 'Charts of your training' },
     { key: 'history', label: 'History', sub: 'Every session' },
+    { key: 'routes', label: 'Plan a route', sub: 'Loop, out & back or A to B, legal roads only' },
     { key: 'sync', label: 'Upload now', sub: 'Send new sessions to GitHub now' },
     { key: 'settings', label: 'Settings', sub: 'Live screen, voice, GPS, GitHub' },
   ];

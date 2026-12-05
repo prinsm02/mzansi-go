@@ -18,10 +18,10 @@ const TAB: Record<Sport, string> = { run: 'Run', bike: 'Bike', swim_open: 'Swim'
 const NOUN: Record<Sport, string> = { run: 'run', bike: 'ride', swim_open: 'swim', swim_pool: 'pool swim' };
 
 export default function Home({
-  onStart, onPool, onHistory, onSettings, onProfile, onEvents, onStats, onSync, onBackToLive, syncNote,
+  onStart, onPool, onHistory, onSettings, onProfile, onEvents, onStats, onRoutes, onSync, onBackToLive, syncNote,
 }: {
   onStart: (s: Sport) => void; onPool: () => void; onHistory: () => void; onSettings: () => void;
-  onProfile: () => void; onEvents: () => void; onStats: () => void; onSync: () => void; onBackToLive: () => void; syncNote: string;
+  onProfile: () => void; onEvents: () => void; onStats: () => void; onRoutes: () => void; onSync: () => void; onBackToLive: () => void; syncNote: string;
 }) {
   const s = getSettings();
   // Swim and Pool share one 'Swim' tab; open water or pool is chosen when you start.
@@ -37,7 +37,7 @@ export default function Home({
   const recording = getLive().status !== 'idle';
 
   const go = (t: PanelTarget) =>
-    t === 'profile' ? onProfile() : t === 'events' ? onEvents() : t === 'history' ? onHistory() : t === 'settings' ? onSettings() : t === 'stats' ? onStats() : onSync();
+    t === 'profile' ? onProfile() : t === 'events' ? onEvents() : t === 'history' ? onHistory() : t === 'settings' ? onSettings() : t === 'stats' ? onStats() : t === 'routes' ? onRoutes() : onSync();
 
   // Ask first, so a run is never recorded as a ride by accident.
   const confirmStart = () => {
@@ -108,12 +108,21 @@ export default function Home({
           </Hero>
         </Pressable>
 
-        {next ? (
-          <Pressable onPress={onEvents} style={{ alignSelf: 'flex-start', maxWidth: '100%', flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 7, paddingHorizontal: 12, borderRadius: 999, borderWidth: 1, borderColor: C.line, backgroundColor: C.card2 }}>
-            <Text numberOfLines={1} style={{ color: C.text, fontSize: 13, flexShrink: 1 }}>{next.name}</Text>
-            <Text style={{ color: C.coral, fontSize: 13, fontWeight: '700' }}>{countdownLabel(next.days)}</Text>
-          </Pressable>
-        ) : null}
+        <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+          {next ? (
+            <Pressable onPress={onEvents} style={{ flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 7, paddingHorizontal: 12, borderRadius: 999, borderWidth: 1, borderColor: C.line, backgroundColor: C.card2 }}>
+              <Text numberOfLines={1} style={{ color: C.text, fontSize: 13, flexShrink: 1 }}>{next.name}</Text>
+              <Text style={{ color: C.coral, fontSize: 13, fontWeight: '700' }}>{countdownLabel(next.days)}</Text>
+            </Pressable>
+          ) : null}
+          {!recording ? (
+            <Pressable onPress={onRoutes} accessibilityLabel="Plan a route"
+              style={{ marginLeft: 'auto', flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 7, paddingHorizontal: 12, borderRadius: 999, borderWidth: 1, borderColor: C.line, backgroundColor: C.card2 }}>
+              <Text style={{ color: C.coral, fontSize: 13, fontWeight: '700' }}>↝</Text>
+              <Text style={{ color: C.text, fontSize: 13, fontWeight: '600' }}>Route</Text>
+            </Pressable>
+          ) : null}
+        </View>
 
         {!recording ? (
           <View style={{ marginTop: 4 }}>

@@ -31,6 +31,7 @@ export interface Settings {
   events: AppEvent[]; // the user's own races and goals, stored only on this phone
   deletedEventIds: string[]; // events removed on the phone, so a sync does not bring them back
   photoUri: string; // profile photo copied into the app's own storage (never uploaded)
+  home: { lat: number; lon: number } | null; // route planner start point; only on this phone, never uploaded
 }
 
 export const DEFAULTS: Settings = {
@@ -54,6 +55,7 @@ export const DEFAULTS: Settings = {
   events: [],
   deletedEventIds: [],
   photoUri: '',
+  home: null,
 };
 
 // Storage keys keep their first-version names on purpose: renaming them would wipe the

@@ -7,6 +7,7 @@ import { useKeepAwake } from 'expo-keep-awake';
 import { BackBar, Btn, C, Hero, HoldBtn, Stat, T } from '../ui/kit.tsx';
 import { activeSeconds, currentSpeed, getLive, onLive, pause, resume, finish, type Live } from '../tracking/tracker.ts';
 import { getSettings } from '../lib/settings.ts';
+import { getActiveRoute } from '../lib/savedRoutes.ts';
 import { fmtDuration, fmtPace, kmh, SPORT_LABEL } from '../lib/geo.ts';
 
 function KeepAwake() {
@@ -21,6 +22,8 @@ export default function LiveScreen({ onFinished, onBack }: { onFinished: (id: st
   const [live, setLive] = useState<Live>(getLive());
   const [, setNow] = useState(0);
   const map = useRef<MapView>(null);
+  const guide = getActiveRoute(); // route from the planner, drawn under your own line
+  const guideLine = guide ? guide.coords.map((p) => ({ latitude: p.lat, longitude: p.lon })) : null;
 
   useEffect(() => {
     const off = onLive(setLive);
@@ -55,10 +58,14 @@ export default function LiveScreen({ onFinished, onBack }: { onFinished: (id: st
           <Text style={[T.label, { color: !live.gpsReady ? C.warn : gpsOk ? C.ok : C.warn }]}>{!live.gpsReady ? (Date.now() - live.startedAt > 30000 ? 'Go outside' : 'Stand still') : gpsOk ? 'GPS good' : 'Weak GPS'}</Text>
         </View>
 
-        {s.showMap ? (
-          live.path.length > 0 ? (
-            <MapView ref={map} style={{ height: 150, borderRadius: 12 }} showsUserLocation followsUserLocation={!live.path.length} userInterfaceStyle="dark" mapType="mutedStandard"
-              initialCamera={{ center: live.path[0], zoom: 16, heading: 0, pitch: 0 }}>
+        {guide ? (
+          <Text style={[T.small, { marginTop: -6 }]} numberOfLines={1}>Route: <Text style={{ color: C.text }}>{guide.name}</Text> · {(guide.distanceM / 1000).toFixed(1)} km</Text>
+        ) : null}
+        {s.showMap || guide ? (
+          live.path.length > 0 || guideLine ? (
+            <MapView ref={map} style={{ height: guide ? 200 : 150, borderRadius: 12 }} showsUserLocation followsUserLocation={!live.path.length} userInterfaceStyle="dark" mapType="mutedStandard"
+              initialCamera={{ center: live.path[0] ?? guideLine![0], zoom: guide ? 15 : 16, heading: 0, pitch: 0 }}>
+              {guideLine ? <Polyline coordinates={guideLine} strokeColor="rgba(240,240,240,0.55)" strokeWidth={6} /> : null}
               {live.path.length > 1 ? <Polyline coordinates={live.path} strokeColor={C.coral} strokeWidth={4} /> : null}
             </MapView>
           ) : (

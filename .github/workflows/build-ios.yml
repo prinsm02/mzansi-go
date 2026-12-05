@@ -27,7 +27,7 @@ jobs:
         run: npm ci
 
       - name: Unit tests (GPS maths, GPX, CSV)
-        run: node --experimental-strip-types --test src/lib/geo.test.ts src/lib/route.test.ts src/lib/acwr.test.ts
+        run: node --experimental-strip-types --test src/lib/geo.test.ts src/lib/route.test.ts src/lib/acwr.test.ts src/lib/planner.test.ts
 
       - name: Generate the native iOS project
         run: npx expo prebuild --platform ios --clean --no-install

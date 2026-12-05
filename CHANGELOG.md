@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.0
+
+- New **route planner** (Route pill on Home, or the menu): Ride or Run, Loop / Out & back / A to B, pick a distance and the app makes the route.
+- Legal roads only: routes come from BRouter (free OpenStreetMap bike router) and never use freeways or roads closed to bikes (or to runners). Every road on the finished route is then checked again: freeway, expressway (motorroad) or bicycle=no / foot=no means the route cannot be saved or ridden. Busy national roads and private estate roads get a warning.
+- Distance is fitted to within about 4 %; A to B adds a detour when you ask for more than the direct way. Elevation line and climb shown.
+- Start from your location, a saved Home (kept only on the phone) or a map pin (press and hold). Head North / East / South / West or any way; New version gives another route.
+- Save routes, export GPX, or tap "Ride this route": the route shows as a light guide line under your red line on the live screen.
+
 ## 1.1.4
 
 - Old name removed everywhere: the results repo is now mzansi-go-data (the app switches a saved iron-man-data setting over by itself), app slug mzansi-go.
