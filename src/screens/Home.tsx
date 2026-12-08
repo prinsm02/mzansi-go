@@ -11,6 +11,7 @@ import { ordered, type Sport } from '../lib/geo.ts';
 import { allRows } from '../lib/history.ts';
 import { totals } from '../lib/records.ts';
 import { getLive } from '../tracking/tracker.ts';
+import { profilePhotoUri } from '../lib/photo.ts';
 import * as Haptics from 'expo-haptics';
 
 const TONE = { ok: C.ok, warn: C.warn, bad: C.bad, dim: C.dim } as const;
@@ -148,10 +149,11 @@ export default function Home({
 
         <View style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between' }}>
           <Pressable onPress={onProfile} hitSlop={10} style={{ alignItems: 'center', gap: 4, minWidth: 48 }}>
-            <Avatar size={40} uri={s.photoUri} name={s.name} />
+            <Avatar size={40} uri={profilePhotoUri(s.photoUri)} name={s.name} />
             <Text style={{ color: C.text, fontSize: 12, fontWeight: '700', letterSpacing: 1 }}>{s.name ? initialsOf(s.name) : 'Profile'}</Text>
           </Pressable>
-          <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center', paddingBottom: 10 }} accessibilityLabel="Swipe left for History">
+          <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center', paddingBottom: 10 }} accessibilityLabel="Swipe right for Stats, swipe left for History">
+            <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: C.line }} />
             <View style={{ width: 16, height: 6, borderRadius: 3, backgroundColor: C.red }} />
             <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: C.line }} />
           </View>

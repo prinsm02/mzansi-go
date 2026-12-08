@@ -1,7 +1,11 @@
 // Run with: node --test src/lib/planner.test.ts
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ascent, bearing, dist, legalCheck, loopWaypoints, makePlan, move, parseBrouter, profileFor, routeGpx, routeUrl, type Fetcher, type LL, type Way } from './planner.ts';
+import {
+  ascent, bearing, clearOf, dist, hotspotsNear, insideCircles, isRushHour, legalCheck, loopWaypoints, makePlan, move, parseBrouter, profileFor, profileParams,
+  resetRideProfile, reuseShare, rideProfileId, routeGpx, routeUrl, trimSpurs, type Fetcher, type LL, type Way,
+} from './planner.ts';
+import { HOTSPOTS } from '../data/hotspots.ts';
 
 const START: LL = { lat: -26.157, lon: 28.028 };
 
@@ -106,4 +110,103 @@ test('GPX has every point', () => {
   const g = routeGpx('Test & loop', 'bike', [{ lat: -26, lon: 28, ele: 1600 }, { lat: -26.01, lon: 28.01, ele: null }]);
   assert.equal((g.match(/<trkpt/g) || []).length, 2);
   assert.match(g, /Test &amp; loop/);
+});
+
+// ---------- v1.3.0 ----------
+test('dead-end stubs are cut out of the route', () => {
+  const P = (lat: number, lon: number) => ({ lat, lon, ele: null });
+  // along a road, down a dead end (3 points) and back, then on
+  const c = [P(0, 0), P(0, 1), P(1, 1), P(2, 1), P(1, 1), P(0, 1), P(0, 2)];
+  assert.deepEqual(trimSpurs(c).map((p) => [p.lat, p.lon]), [[0, 0], [0, 1], [0, 2]]);
+  // a real loop is left alone
+  const loop = [P(0, 0), P(0, 1), P(1, 1), P(1, 0), P(0, 0)];
+  assert.equal(trimSpurs(loop).length, 5);
+});
+
+test('reuse share: a loop is 0, the same road there and back is 1', () => {
+  const a = { lat: -26, lon: 28 }, b = { lat: -26, lon: 28.01 }, c = { lat: -26.01, lon: 28.01 };
+  assert.equal(reuseShare([a, b, c, a]), 0);
+  assert.ok(Math.abs(reuseShare([a, b, c, b, a]) - 1) < 1e-9);
+});
+
+test('rush hour is weekday mornings and afternoons only', () => {
+  assert.equal(isRushHour(new Date(2026, 11, 8, 7, 15)), true); // Tue 07:15
+  assert.equal(isRushHour(new Date(2026, 11, 8, 12, 0)), false);
+  assert.equal(isRushHour(new Date(2026, 11, 8, 17, 0)), true);
+  assert.equal(isRushHour(new Date(2026, 11, 12, 7, 15)), false); // Saturday
+});
+
+test('profile settings: quiet roads avoid traffic more, rush hour more again', () => {
+  const q = profileParams('bike', 'quiet', false, true), qr = profileParams('bike', 'quiet', true, true), f = profileParams('bike', 'fast', false, true);
+  assert.ok(qr.consider_traffic > q.consider_traffic && q.consider_traffic > f.consider_traffic);
+  assert.ok(qr.busy_extra > q.busy_extra);
+  assert.equal(profileParams('bike', 'quiet', false, false).busy_extra, undefined); // stock profile does not know it
+  assert.equal(profileParams('run', 'quiet', true, false).correctMisplacedViaPoints, 1);
+  const u = routeUrl([START, { lat: -26.1, lon: 28.05 }], 'custom_1', { consider_traffic: 2.5 }, [{ lat: -26.2, lon: 28.04, r: 400 }, { lat: -26.19, lon: 28.03, r: 2000, weight: 4 }]);
+  assert.match(u, /&profile:consider_traffic=2\.5/);
+  assert.match(u, /&nogos=28\.04000,-26\.20000,400%7C28\.03000,-26\.19000,2000,4/);
+});
+
+test('hotspots: data is sane and the nearest are picked', () => {
+  assert.ok(HOTSPOTS.length > 100);
+  for (const [lat, lon] of HOTSPOTS) assert.ok(lat < -22 && lat > -35 && lon > 16 && lon < 33);
+  const jhb = hotspotsNear({ lat: -26.2041, lon: 28.0473 }, 5000);
+  assert.ok(jhb.some((h) => h.name === 'JHB Central' && h.weight === 4));
+  assert.ok(jhb.length <= 40);
+  assert.equal(hotspotsNear({ lat: -33.0, lon: 22.0 }, 3000).length, 0); // the Karoo
+  const m = insideCircles([{ lat: -26.2, lon: 28.0 }, { lat: -26.2, lon: 28.02 }], [{ lat: -26.2, lon: 28.01, r: 500 }]);
+  assert.ok(m[0] > 0 && m[0] < 2100);
+});
+
+test('gravel and broken roads are counted', () => {
+  const c = legalCheck([
+    { tags: { highway: 'residential', surface: 'gravel' }, distM: 300 },
+    { tags: { highway: 'track', tracktype: 'grade3' }, distM: 200 },
+    { tags: { highway: 'tertiary', surface: 'asphalt', smoothness: 'bad' }, distM: 150 },
+    { tags: { highway: 'tertiary', surface: 'asphalt' }, distM: 900 },
+  ], 'bike');
+  assert.equal(c.unpavedM, 500);
+  assert.equal(c.roughM, 150);
+  assert.equal(c.ok, true);
+});
+
+test('our ride profile is uploaded once and used; stock profile if the upload fails', async () => {
+  resetRideProfile();
+  const seen: string[] = [];
+  const base = fakeBrouter();
+  const f: Fetcher = async (url, init) => {
+    seen.push(init?.method === 'POST' ? 'UPLOAD' : url);
+    if (init?.method === 'POST') return { ok: true, status: 200, text: async () => JSON.stringify({ profileid: 'custom_42' }) };
+    return base(url);
+  };
+  await makePlan({ sport: 'bike', kind: 'loop', style: 'quiet', targetM: 20000, start: START, bearing: 0, rush: true }, f);
+  await makePlan({ sport: 'bike', kind: 'loop', style: 'quiet', targetM: 20000, start: START, bearing: 0 }, f);
+  assert.equal(seen.filter((x) => x === 'UPLOAD').length, 1);
+  assert.ok(seen.filter((x) => x !== 'UPLOAD').every((u) => u.includes('profile=custom_42')));
+  resetRideProfile();
+  assert.equal(await rideProfileId(async () => { throw new Error('offline'); }), null);
+  resetRideProfile();
+});
+
+test('a loop in central Joburg keeps hotspots as no-go circles and reports what it passes', async () => {
+  resetRideProfile();
+  let last = '';
+  const base = fakeBrouter();
+  const f: Fetcher = async (url, init) => { if (init?.method === 'POST') throw new Error('no upload'); last = url; return base(url); };
+  const p = await makePlan({ sport: 'bike', kind: 'loop', style: 'quiet', targetM: 15000, start: { lat: -26.2041, lon: 28.0473 }, bearing: 0, avoid: [{ lat: -26.19, lon: 28.06, r: 400 }] }, f);
+  assert.match(last, /nogos=28\.06000,-26\.19000,400%7C/); // own spot first, hard (no weight)
+  assert.match(last, /profile=fastbike-lowtraffic/); // upload failed: stock profile
+  assert.ok(Array.isArray(p.hotspots));
+  const none = await makePlan({ sport: 'bike', kind: 'loop', style: 'quiet', targetM: 15000, start: { lat: -26.2041, lon: 28.0473 }, bearing: 0, hotspots: false }, f);
+  assert.doesNotMatch(last, /nogos=/);
+  assert.equal(none.hotspots.length, 0);
+  resetRideProfile();
+});
+
+test('a turn point inside a hotspot is moved out of it', () => {
+  const c = [{ lat: -26.2, lon: 28.04, r: 2000, weight: 4 }, { lat: -26.2, lon: 28.08, r: 1500, weight: 2 }];
+  const q = clearOf({ lat: -26.205, lon: 28.045 }, c);
+  for (const k of c) assert.ok(dist(q, k) >= k.r);
+  const free = { lat: -26.0, lon: 28.0 };
+  assert.deepEqual(clearOf(free, c), free);
 });

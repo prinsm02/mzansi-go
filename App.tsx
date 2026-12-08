@@ -20,6 +20,7 @@ import Stats from './src/screens/Stats.tsx';
 import Splash from './src/screens/Splash.tsx';
 import RoutePlanner from './src/screens/RoutePlanner.tsx';
 import { loadRoutes, setActiveRoute } from './src/lib/savedRoutes.ts';
+import { photoName, profilePhotoUri } from './src/lib/photo.ts';
 import * as SplashScreen from 'expo-splash-screen';
 import type { Sport } from './src/lib/geo.ts';
 
@@ -62,6 +63,11 @@ export default function App() {
       const shownAt = Date.now();
       SplashScreen.hideAsync().catch(() => {}); // native splash off; our logo screen takes over
       const s = await loadSettings();
+      // Older versions saved the photo's full path, which breaks after an update: keep only its name.
+      if (s.photoUri.includes('/')) {
+        const found = profilePhotoUri(s.photoUri);
+        await saveSettings({ photoUri: photoName(found || s.photoUri) });
+      }
       await loadHistory();
       await loadRoutes();
       // A session still open means the app was closed mid-run: GPS restarts straight away.
@@ -103,22 +109,28 @@ export default function App() {
       screen = <Wizard onDone={goHome} />;
       break;
     case 'home':
-    case 'history': {
-      // Home and History sit side by side: History is on the RIGHT (22 Nov 2026).
-      // Swipe left on Home to see History, swipe right to come back.
-      const toHome = () => pager.current?.scrollTo({ x: 0, animated: true });
-      const toHistory = () => pager.current?.scrollTo({ x: width, animated: true });
+    case 'history':
+    case 'stats': {
+      // Three pages side by side: Stats | Home | History (22 Nov + 8 Dec 2026).
+      // From Home: swipe left for History, swipe right for Stats.
+      const toStats = () => pager.current?.scrollTo({ x: 0, animated: true });
+      const toHome = () => pager.current?.scrollTo({ x: width, animated: true });
+      const toHistory = () => pager.current?.scrollTo({ x: width * 2, animated: true });
+      const page = { width, height: pageH || undefined };
       screen = (
         <ScrollView ref={pager} horizontal pagingEnabled bounces={false} showsHorizontalScrollIndicator={false}
-          contentOffset={{ x: route.name === 'history' ? width : 0, y: 0 }} keyboardShouldPersistTaps="handled"
+          contentOffset={{ x: route.name === 'history' ? width * 2 : route.name === 'stats' ? 0 : width, y: 0 }} keyboardShouldPersistTaps="handled"
           style={{ flex: 1 }} onLayout={(e) => setPageH(e.nativeEvent.layout.height)}>
-          <View style={{ width, height: pageH || undefined }}>
+          <View style={page}>
+            <Stats onBack={toHome} />
+          </View>
+          <View style={page}>
             <Home onStart={startSport} onPool={() => setRoute({ name: 'pool' })} onHistory={toHistory}
               onSettings={() => setRoute({ name: 'settings' })} onProfile={() => setRoute({ name: 'profile' })} onEvents={() => setRoute({ name: 'events' })}
-              onStats={() => setRoute({ name: 'stats' })} onRoutes={() => setRoute({ name: 'planner' })} onBackToLive={() => setRoute({ name: 'live' })}
+              onStats={toStats} onRoutes={() => setRoute({ name: 'planner' })} onBackToLive={() => setRoute({ name: 'live' })}
               onSync={uploadNow} syncNote={syncNote} />
           </View>
-          <View style={{ width, height: pageH || undefined }}>
+          <View style={page}>
             <History onOpen={(id) => setRoute({ name: 'session', id })} onBack={toHome} />
           </View>
         </ScrollView>
@@ -139,9 +151,6 @@ export default function App() {
       break;
     case 'events':
       screen = <Events onBack={goHome} />;
-      break;
-    case 'stats':
-      screen = <Stats onBack={goHome} />;
       break;
     case 'planner':
       screen = <RoutePlanner onBack={goHome} onStart={(sp) => startSport(sp, true)} />;

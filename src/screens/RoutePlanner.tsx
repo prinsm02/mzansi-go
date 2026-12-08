@@ -1,10 +1,12 @@
 // Route planner: pick Ride or Run, Loop / Out & back / A to B, and a distance. The app finds a route on
 // roads where that is legal in South Africa (never freeways or no-bike roads), checks every road on it,
 // and lets you save it, export a GPX, or start the session with the route as a guide line.
+// v1.3.0: keeps away from SAPS street-crime hotspots and your own avoid spots, avoids busy roads harder in rush hour,
+// avoids gravel and broken roads, and has no down-a-dead-end-and-back stubs.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import MapView, { Marker, Polyline } from 'react-native-maps';
+import MapView, { Circle, Marker, Polyline } from 'react-native-maps';
 import Svg, { Path } from 'react-native-svg';
 import * as Location from 'expo-location';
 import * as Haptics from 'expo-haptics';
@@ -13,9 +15,10 @@ import * as Sharing from 'expo-sharing';
 import { BackBar, Btn, C, Hero, Segmented, Stat, T } from '../ui/kit.tsx';
 import { getSettings, saveSettings } from '../lib/settings.ts';
 import {
-  cumulative, makePlan, routeGpx, RouteError,
-  type LegalCheck, type LL, type Plan, type PlanKind, type PlanSport, type RoadStyle, type RoutePt,
+  cumulative, HOTSPOT_RADIUS, isRushHour, makePlan, routeGpx, RouteError,
+  type FetchInit, type HotspotHit, type LegalCheck, type LL, type Plan, type PlanKind, type PlanSport, type RoadStyle, type RoutePt,
 } from '../lib/planner.ts';
+import { HOTSPOTS, HOTSPOT_SOURCE } from '../data/hotspots.ts';
 import { deleteRoute, getRoutes, KIND_LABEL, loadRoutes, saveRoute, setActiveRoute, type SavedRoute } from '../lib/savedRoutes.ts';
 
 type Dir = 'any' | 'N' | 'E' | 'S' | 'W';
@@ -34,10 +37,10 @@ interface Shown {
   saved?: SavedRoute;
 }
 
-const fetcher = async (url: string) => {
+const fetcher = async (url: string, init?: FetchInit) => {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), 30000);
-  try { return await fetch(url, { signal: ctrl.signal }); } finally { clearTimeout(t); }
+  try { return await fetch(url, { ...init, signal: ctrl.signal }); } finally { clearTimeout(t); }
 };
 
 const toLL = (p: { latitude: number; longitude: number }): LL => ({ lat: p.latitude, lon: p.longitude });
@@ -93,6 +96,9 @@ export default function RoutePlanner({ onBack, onStart }: { onBack: () => void; 
   const [shown, setShown] = useState<Shown | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [, setRoutesTick] = useState(0);
+  const [spots, setSpots] = useState(s.avoidSpots ?? []);
+  const [useHot, setUseHot] = useState(s.avoidHotspots !== false);
+  const [addingSpot, setAddingSpot] = useState(false);
   const map = useRef<MapView>(null);
 
   useEffect(() => {
@@ -123,6 +129,21 @@ export default function RoutePlanner({ onBack, onStart }: { onBack: () => void; 
   }, [shown, start?.lat, start?.lon, end?.lat, end?.lon, kind]);
 
   const changed = () => setShown(null);
+
+  const addSpot = async (p: LL) => {
+    const next = [...spots, { lat: p.lat, lon: p.lon, r: 400 }];
+    setSpots(next);
+    setAddingSpot(false);
+    changed();
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    await saveSettings({ avoidSpots: next });
+  };
+  const removeSpot = (i: number) =>
+    Alert.alert('Remove this avoid spot?', 'Routes may use these roads again.', [
+      { text: 'Keep', style: 'cancel' },
+      { text: 'Remove', style: 'destructive', onPress: async () => { const next = spots.filter((_, j) => j !== i); setSpots(next); changed(); await saveSettings({ avoidSpots: next }); } },
+    ]);
+  const toggleHot = async () => { const v = !useHot; setUseHot(v); changed(); await saveSettings({ avoidHotspots: v }); };
   const step = sport === 'run' ? 1 : 5;
   const bump = (d: number) => { setKmText(String(Math.max(step, Math.round((km + d) / step) * step))); changed(); };
 
@@ -152,7 +173,10 @@ export default function RoutePlanner({ onBack, onStart }: { onBack: () => void; 
     setBusy('Finding legal roads…');
     try {
       const plan = await makePlan(
-        { sport, kind, style, targetM: km * 1000, start, end: end ?? undefined, bearing, side: again && prev && kind === 'ab' ? (Math.random() < 0.5 ? 1 : -1) : 1 },
+        {
+          sport, kind, style, targetM: km * 1000, start, end: end ?? undefined, bearing, side: again && prev && kind === 'ab' ? (Math.random() < 0.5 ? 1 : -1) : 1,
+          rush: isRushHour(new Date()), hotspots: useHot, avoid: spots,
+        },
         fetcher,
         (n) => setBusy(n > 1 ? `Fitting the distance (try ${n})…` : 'Finding legal roads…'),
       );
@@ -223,6 +247,9 @@ export default function RoutePlanner({ onBack, onStart }: { onBack: () => void; 
   const saved = getRoutes();
   const busyKm = shown?.check ? shown.check.busyM / 1000 : 0;
   const privKm = shown?.check ? shown.check.privateM / 1000 : 0;
+  const gravelKm = shown?.check && shown.sport === 'bike' ? shown.check.unpavedM / 1000 : 0;
+  const roughKm = shown?.check && shown.sport === 'bike' ? shown.check.roughM / 1000 : 0;
+  const hits: HotspotHit[] = shown?.plan?.hotspots ?? [];
 
   return (
     <SafeAreaView style={T.screen}>
@@ -230,14 +257,35 @@ export default function RoutePlanner({ onBack, onStart }: { onBack: () => void; 
       <ScrollView contentContainerStyle={{ padding: 20, paddingTop: 6, gap: 14, paddingBottom: 40 }} keyboardShouldPersistTaps="handled">
         <MapView ref={map} style={{ height: 270, borderRadius: 12 }} showsUserLocation userInterfaceStyle="dark" mapType="mutedStandard"
           initialRegion={{ latitude: start?.lat ?? -26.2, longitude: start?.lon ?? 28.04, latitudeDelta: start ? 0.08 : 8, longitudeDelta: start ? 0.08 : 8 }}
-          onPress={(e) => { if (kind === 'ab' && !shown) { setEnd(toLL(e.nativeEvent.coordinate)); setEndText(''); } }}
+          onPress={(e) => {
+            if ((e.nativeEvent as { action?: string }).action === 'marker-press') return; // a tap on a pin, not the map
+            if (addingSpot) { addSpot(toLL(e.nativeEvent.coordinate)); return; }
+            if (kind === 'ab' && !shown) { setEnd(toLL(e.nativeEvent.coordinate)); setEndText(''); }
+          }}
           onLongPress={(e) => { setPin(toLL(e.nativeEvent.coordinate)); setStartMode('pin'); changed(); }}>
+          {useHot ? HOTSPOTS.map(([lat, lon, level, , name]) => (
+            <Circle key={`h${name}${lat}`} center={{ latitude: lat, longitude: lon }} radius={HOTSPOT_RADIUS[level]}
+              strokeColor={level === 1 ? 'rgba(217,53,53,0.55)' : 'rgba(217,53,53,0.3)'} strokeWidth={1}
+              fillColor={level === 1 ? 'rgba(217,53,53,0.16)' : 'rgba(217,53,53,0.08)'} />
+          )) : null}
+          {spots.map((p, i) => (
+            <React.Fragment key={`s${i}${p.lat}`}>
+              <Circle center={toMap(p)} radius={p.r} strokeColor="rgba(255,176,32,0.9)" strokeWidth={2} fillColor="rgba(255,176,32,0.18)" />
+              <Marker coordinate={toMap(p)} pinColor="orange" title="Avoid spot" description="Tap to remove" onPress={() => removeSpot(i)} />
+            </React.Fragment>
+          ))}
           {shown ? <Polyline coordinates={shown.coords.map(toMap)} strokeColor={C.coral} strokeWidth={4} /> : null}
           {(shown ? shown.coords[0] : start) ? <Marker coordinate={toMap(shown ? shown.coords[0] : (start as LL))} pinColor="green" title="Start" /> : null}
           {kind === 'ab' && (shown ? shown.coords.length : end) ? (
             <Marker coordinate={toMap(shown ? shown.coords[shown.coords.length - 1] : (end as LL))} pinColor="red" title="Finish" />
           ) : null}
         </MapView>
+        {addingSpot ? (
+          <View style={{ marginTop: -6, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#2a1f0d', borderRadius: 10, paddingVertical: 8, paddingHorizontal: 12 }}>
+            <Text style={{ color: '#ffb020', fontSize: 13, fontWeight: '700' }}>Tap the map where you never want to ride</Text>
+            <Pressable onPress={() => setAddingSpot(false)} hitSlop={8}><Text style={{ color: C.dim, fontSize: 13 }}>Cancel</Text></Pressable>
+          </View>
+        ) : null}
 
         {shown ? (
           <Hero>
@@ -266,6 +314,14 @@ export default function RoutePlanner({ onBack, onStart }: { onBack: () => void; 
               )}
               {busyKm >= 0.5 ? <Text style={{ color: C.warn, fontSize: 12 }}>⚠ {busyKm.toFixed(1)} km on national roads (legal, but busy)</Text> : null}
               {privKm >= 0.2 ? <Text style={{ color: C.warn, fontSize: 12 }}>⚠ {privKm.toFixed(1)} km on private roads (estate or farm access needed)</Text> : null}
+              {gravelKm >= 0.2 ? <Text style={{ color: C.warn, fontSize: 12 }}>⚠ {gravelKm.toFixed(1)} km gravel or dirt</Text> : null}
+              {roughKm >= 0.2 ? <Text style={{ color: C.warn, fontSize: 12 }}>⚠ {roughKm.toFixed(1)} km of broken road (mapped as bad surface)</Text> : null}
+              {shown.plan && shown.plan.avoidM >= 50 ? <Text style={{ color: C.bad, fontSize: 12 }}>⚠ Goes through one of your avoid spots ({(shown.plan.avoidM / 1000).toFixed(1)} km): no other way. Tap New version.</Text> : null}
+              {hits.map((h) => (
+                <Text key={h.name} style={{ color: h.level === 1 ? C.bad : C.warn, fontSize: 12 }}>⚠ {(h.m / 1000).toFixed(1)} km through a crime hotspot ({h.name} SAPS area)</Text>
+              ))}
+              {shown.plan && useHot && !hits.length ? <Text style={{ color: C.ok, fontSize: 12 }}>✓ Stays out of SAPS crime hotspots</Text> : null}
+              {shown.plan?.rush && shown.sport === 'bike' ? <Text style={T.small}>Rush hour now: busy roads avoided harder.</Text> : null}
             </View>
           </Hero>
         ) : null}
@@ -352,6 +408,18 @@ export default function RoutePlanner({ onBack, onStart }: { onBack: () => void; 
               </View>
             )}
 
+            <View style={{ gap: 8 }}>
+              <Text style={T.label}>Safety</Text>
+              <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+                <Tag label="Avoid crime hotspots" on={useHot} onPress={toggleHot} />
+                <Tag label={addingSpot ? 'Tap the map…' : '+ Avoid spot'} on={addingSpot} onPress={() => setAddingSpot(!addingSpot)} />
+              </View>
+              <Text style={T.small}>
+                {useHot ? 'Red circles: the worst SAPS areas for street robbery (Jul-Sep 2025 and 2026). ' : ''}
+                {spots.length ? `${spots.length} avoid spot${spots.length > 1 ? 's' : ''} (orange): routes never go there. Tap one to remove it.` : 'Add your own spots routes must never use.'}
+              </Text>
+            </View>
+
             {sport === 'bike' ? (
               <View style={{ gap: 8 }}>
                 <Text style={T.label}>Roads</Text>
@@ -363,7 +431,9 @@ export default function RoutePlanner({ onBack, onStart }: { onBack: () => void; 
             ) : null}
 
             <Btn title="Make route" onPress={() => make(false)} disabled={!km} />
-            <Text style={[T.small, { textAlign: 'center' }]}>Never uses freeways or roads closed to {sport === 'bike' ? 'bikes' : 'runners'}. Map data: OpenStreetMap. Check the route before you go.</Text>
+            <Text style={[T.small, { textAlign: 'center' }]}>
+              Never uses freeways or roads closed to {sport === 'bike' ? 'bikes' : 'runners'}.{sport === 'bike' ? ' Prefers quiet tarred roads, more so in rush hour.' : ''} Map data: OpenStreetMap. Crime: {HOTSPOT_SOURCE}. Check the route before you go.
+            </Text>
 
             {saved.length ? (
               <View style={{ gap: 8, marginTop: 6 }}>

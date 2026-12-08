@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.3.0
+
+- **Swipe right on Home opens Stats** (Stats | Home | History). Swipe left is still History; tapping the weekly totals still opens Stats too.
+- **Profile photo no longer disappears after an update.** iPhone gives the app a new storage path on every reinstall, and the app used to save the full path. It now saves only the photo's file name, and on the first start it finds the old photo again by itself.
+- Route planner:
+  - **No more down-a-road-and-back-again.** The route server now cuts the stubs where a turn point sat in a dead end (up to 2.5 km each way), the app trims any that are left, and a loop that mostly rides the same road twice is retried in another direction.
+  - **Crime hotspots.** The 176 worst police station areas for street crime (SAPS figures July to September 2025 and 2026: street robbery with a weapon, common robbery, murder, attempted murder) are no-go circles the route keeps out of when there is a sensible way round. Turn points are moved out of them, and a route that still crosses one is retried in another direction. The card says which hotspot a route passes and for how far. Switch: Safety > Avoid crime hotspots.
+  - **Your own avoid spots.** Safety > + Avoid spot, then tap the map: routes never go there (400 m circle). Tap a spot to remove it. Kept only on the phone.
+  - **Traffic.** Rides use our own route profile: busy main roads cost more, and more again in weekday rush hours (06:00 to 09:00 and 15:30 to 18:30). BRouter has no live traffic; this uses its traffic estimate per road.
+  - **Roadworthy roads.** Gravel, dirt, farm tracks and roads mapped with a bad surface are avoided hard on rides; the card shows any km that are left.
+  - The route server is retried when it is busy.
+
 ## 1.2.0
 
 - New **route planner** (Route pill on Home, or the menu): Ride or Run, Loop / Out & back / A to B, pick a distance and the app makes the route.

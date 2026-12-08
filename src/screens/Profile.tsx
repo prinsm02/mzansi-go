@@ -9,13 +9,14 @@ import { getSettings, saveSettings } from '../lib/settings.ts';
 import { allRows } from '../lib/history.ts';
 import { computeRecords } from '../lib/records.ts';
 import { formatIsoDate } from '../lib/events.ts';
+import { profilePhotoUri } from '../lib/photo.ts';
 
 export default function Profile({ onBack, onEvents }: { onBack: () => void; onEvents: () => void }) {
   const s0 = getSettings();
   const [name, setName] = useState(s0.name);
   const [weight, setWeight] = useState(String(s0.weightKg));
   const [bike, setBike] = useState(s0.bikeName);
-  const [photo, setPhoto] = useState(s0.photoUri);
+  const [photo, setPhoto] = useState(profilePhotoUri(s0.photoUri));
   const records = computeRecords(allRows());
 
   const pickPhoto = async () => {
@@ -26,7 +27,8 @@ export default function Profile({ onBack, onEvents }: { onBack: () => void; onEv
     const dest = new File(Paths.document, `profile-${Date.now()}.jpg`);
     src.copy(dest);
     setPhoto(dest.uri);
-    await saveSettings({ photoUri: dest.uri });
+    // only the file name is saved: the full path changes every time the app is updated
+    await saveSettings({ photoUri: dest.name });
   };
 
   const weightN = parseFloat(weight);

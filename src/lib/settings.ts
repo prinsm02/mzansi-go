@@ -30,8 +30,10 @@ export interface Settings {
   name: string; // shown on the profile; empty until the user sets it
   events: AppEvent[]; // the user's own races and goals, stored only on this phone
   deletedEventIds: string[]; // events removed on the phone, so a sync does not bring them back
-  photoUri: string; // profile photo copied into the app's own storage (never uploaded)
+  photoUri: string; // FILE NAME of the profile photo in the app's Documents folder (never uploaded; see lib/photo.ts)
   home: { lat: number; lon: number } | null; // route planner start point; only on this phone, never uploaded
+  avoidSpots: { lat: number; lon: number; r: number }[]; // places the route planner never uses; only on this phone
+  avoidHotspots: boolean; // route planner keeps away from SAPS street-crime hotspots
 }
 
 export const DEFAULTS: Settings = {
@@ -56,6 +58,8 @@ export const DEFAULTS: Settings = {
   deletedEventIds: [],
   photoUri: '',
   home: null,
+  avoidSpots: [],
+  avoidHotspots: true,
 };
 
 // Storage keys keep their first-version names on purpose: renaming them would wipe the
