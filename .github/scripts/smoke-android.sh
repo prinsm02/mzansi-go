@@ -64,15 +64,24 @@ done
 
 sleep 3; shot 04-home
 expect "Home after setup" "START"
-# Swipe in the middle of the screen: the outer edges are Android's own back gesture.
-A shell input swipe $((W*4/5)) $((H*2/5)) $((W/5)) $((H*2/5)) 350; sleep 4; shot 05-history
-expect "swipe left opens History" "History"
-A shell input swipe $((W/5)) $((H*2/5)) $((W*4/5)) $((H*2/5)) 350; sleep 4; shot 06-home-again
-expect "swipe right goes back Home" "START"
-A shell input swipe $((W/5)) $((H*2/5)) $((W*4/5)) $((H*2/5)) 350; sleep 5; shot 07-stats
-expect "swipe right opens Stats" "Stats"
-A shell input swipe $((W*4/5)) $((H*2/5)) $((W/5)) $((H*2/5)) 350; sleep 4; shot 08-home-from-stats
-expect "swipe left goes back Home" "START"
+# Swipe in the middle of the screen (the outer edges are Android's own back gesture).
+# A slow emulator sometimes drops a swipe, so each one is tried up to 3 times until the screen shows.
+L() { A shell input swipe $((W*4/5)) $((H*2/5)) $((W/5)) $((H*2/5)) 250; }
+R() { A shell input swipe $((W/5)) $((H*2/5)) $((W*4/5)) $((H*2/5)) 250; }
+go() { # go <step name> <L|R> <text that must show> <screenshot>
+  for t in 1 2 3; do
+    popups
+    [ -n "$(find_text "$3")" ] && [ "$t" -gt 1 ] && break
+    $2; sleep 4
+    [ -n "$(find_text "$3")" ] && break
+    echo "  ($1: swipe not taken, try $((t + 1)))"
+  done
+  shot "$4"; expect "$1" "$3"
+}
+go "swipe left opens History" L "History" 05-history
+go "swipe right goes back Home" R "START" 06-home-again
+go "swipe right opens Stats" R "Stats" 07-stats
+go "swipe left goes back Home" L "START" 08-home-from-stats
 
 A logcat -d > "$OUT/logcat.txt" || echo "logcat timed out"
 if crashed; then echo "APP CRASHED"; exit 1; fi
