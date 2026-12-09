@@ -7,24 +7,26 @@ OUT="$2"
 PKG=com.mzansigo.app
 mkdir -p "$OUT"
 
-shot() { adb exec-out screencap -p > "$OUT/$1.png"; echo "screenshot $1"; }
+# Every adb call has a time limit, so a frozen emulator fails the test instead of hanging the job.
+A() { timeout 60 adb "$@"; }
+shot() { timeout 30 adb exec-out screencap -p > "$OUT/$1.png" || echo "screenshot $1 timed out"; echo "screenshot $1"; }
 # Tap the first on-screen element whose text is exactly $1 (uses the UI tree, no fixed coordinates).
 tap_text() {
-  adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
+  A shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
   local b
-  b=$(adb shell cat /sdcard/ui.xml | tr '>' '\n' | grep -m1 "text=\"$1\"" | sed -n 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/p')
+  b=$(A shell cat /sdcard/ui.xml | tr '>' '\n' | grep -m1 "text=\"$1\"" | sed -n 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/p')
   [ -z "$b" ] && return 1
   set -- $b
-  adb shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 ))
+  A shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 ))
 }
-crashed() { adb logcat -d -b crash | grep -q "$PKG"; }
+crashed() { A logcat -d -b crash > "$OUT/crash.txt"; grep -q "$PKG" "$OUT/crash.txt"; }
 
-adb logcat -c
-adb install -r "$APK" || exit 1
+A logcat -c
+A install -r "$APK" || exit 1
 for p in ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION ACCESS_BACKGROUND_LOCATION ACTIVITY_RECOGNITION POST_NOTIFICATIONS; do
-  adb shell pm grant $PKG android.permission.$p 2>/dev/null || true
+  A shell pm grant $PKG android.permission.$p 2>/dev/null || true
 done
-adb shell monkey -p $PKG -c android.intent.category.LAUNCHER 1 >/dev/null
+A shell monkey -p $PKG -c android.intent.category.LAUNCHER 1 >/dev/null
 sleep 25
 shot 01-open
 
@@ -34,15 +36,19 @@ for i in 1 2 3 4 5 6 7 8; do
   break
 done
 
-W=$(adb shell wm size | sed -n 's/.*: \([0-9]*\)x\([0-9]*\)/\1/p'); H=$(adb shell wm size | sed -n 's/.*x\([0-9]*\)/\1/p')
+SIZE=$(A shell wm size | tail -1 | tr -d '\r' | sed 's/.*: //')
+W=${SIZE%x*}; H=${SIZE#*x}
+echo "screen $W x $H"
 sleep 3; shot 04-home
-adb shell input swipe $((W/10)) $((H/2)) $((W*9/10)) $((H/2)) 300; sleep 3; shot 05-swipe-right-stats
-adb shell input swipe $((W*9/10)) $((H/2)) $((W/10)) $((H/2)) 300; sleep 2
-adb shell input swipe $((W*9/10)) $((H/2)) $((W/10)) $((H/2)) 300; sleep 3; shot 06-swipe-left-history
+A logcat -d > "$OUT/logcat-home.txt"
+# Swipe in the middle of the screen: the outer edges are Android's own back gesture.
+A shell input swipe $((W/5)) $((H*2/5)) $((W*4/5)) $((H*2/5)) 350; sleep 5; shot 05-swipe-right-stats
+A shell input swipe $((W*4/5)) $((H*2/5)) $((W/5)) $((H*2/5)) 350; sleep 3; shot 05b-back-home
+A shell input swipe $((W*4/5)) $((H*2/5)) $((W/5)) $((H*2/5)) 350; sleep 4; shot 06-swipe-left-history
 
-adb logcat -d > "$OUT/logcat.txt"
-if crashed || grep -q "FATAL EXCEPTION" "$OUT/logcat.txt"; then
-  echo "APP CRASHED"; adb logcat -d -b crash > "$OUT/crash.txt"; exit 1
+A logcat -d > "$OUT/logcat.txt" || echo "logcat timed out"
+if crashed || grep -q "FATAL EXCEPTION" "$OUT/logcat.txt" "$OUT/logcat-home.txt"; then
+  echo "APP CRASHED"; exit 1
 fi
-adb shell pidof $PKG >/dev/null || { echo "app is not running"; exit 1; }
+A shell pidof $PKG >/dev/null || { echo "app is not running (or the emulator stopped answering)"; exit 1; }
 echo "SMOKE TEST PASSED"

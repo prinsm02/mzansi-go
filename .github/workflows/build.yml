@@ -141,6 +141,9 @@ jobs:
           api-level: 34
           target: google_apis
           arch: x86_64
+          profile: pixel_6
+          ram-size: 4096M
+          cores: 4
           disable-animations: true
           script: bash .github/scripts/smoke-android.sh apk/MzansiGo.apk smoke
 

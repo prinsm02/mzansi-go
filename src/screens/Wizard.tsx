@@ -1,6 +1,6 @@
 // First-launch set-up: multiple-choice questions, one per page. Everything can be changed later in Settings.
 import React, { useState } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { Platform, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { BackBar, Btn, C, Choice, T } from '../ui/kit.tsx';
 import { DEFAULTS, saveSettings, type Settings } from '../lib/settings.ts';
@@ -79,8 +79,10 @@ export default function Wizard({ onDone }: { onDone: () => void }) {
     },
     {
       title: 'Location access',
-      sub: 'Next, iPhone asks for location. Choose "Allow While Using App", then when it asks again choose "Change to Always Allow". "Always" is what lets the app record with the screen locked.',
-      body: <Text style={[T.small, { marginTop: 8 }]}>{'You can change this later in iPhone Settings, Mzansi Go, Location.'}</Text>,
+      sub: Platform.OS === 'android'
+        ? 'Next, Android asks for location. Choose "While using the app", then on the next screen choose "Allow all the time". "All the time" is what lets the app record with the screen off.'
+        : 'Next, iPhone asks for location. Choose "Allow While Using App", then when it asks again choose "Change to Always Allow". "Always" is what lets the app record with the screen locked.',
+      body: <Text style={[T.small, { marginTop: 8 }]}>{Platform.OS === 'android' ? 'You can change this later in Settings, Apps, Mzansi Go, Permissions, Location.' : 'You can change this later in iPhone Settings, Mzansi Go, Location.'}</Text>,
     },
   ];
 
