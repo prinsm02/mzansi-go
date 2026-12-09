@@ -1,63 +1,81 @@
 #!/usr/bin/env bash
 # Smoke test on the Android emulator: install, grant GPS, open the app, walk through the setup wizard,
-# swipe to Stats and History, take a screenshot at every step, and fail if the app crashed.
+# swipe to History and Stats and back, take a screenshot at every step, and check the screen each time.
+# Fails if the app crashes, freezes ("Mzansi Go isn't responding") or a screen does not open.
 set -u
 APK="$1"
 OUT="$2"
 PKG=com.mzansigo.app
 mkdir -p "$OUT"
+FAILS=0
+W=1080
 
 # Every adb call has a time limit, so a frozen emulator fails the test instead of hanging the job.
 A() { timeout 60 adb "$@"; }
 shot() { timeout 30 adb exec-out screencap -p > "$OUT/$1.png" || echo "screenshot $1 timed out"; echo "screenshot $1"; }
-# Tap the first on-screen element whose text is exactly $1 (uses the UI tree, no fixed coordinates).
+ui() { A shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; A shell cat /sdcard/ui.xml 2>/dev/null | tr '>' '\n'; }
+# Bounds "x1 y1 x2 y2" of the first element whose text is exactly $1 and whose middle is on screen.
+find_text() {
+  ui | grep "text=\"$1\"" | sed -n 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/p' \
+    | while read -r a b c d; do m=$(( (a + c) / 2 )); if [ "$m" -ge 0 ] && [ "$m" -le "$W" ]; then echo "$a $b $c $d"; break; fi; done
+}
 tap_text() {
-  A shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
-  local b
-  b=$(A shell cat /sdcard/ui.xml | tr '>' '\n' | grep -m1 "text=\"$1\"" | sed -n 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/p')
-  [ -z "$b" ] && return 1
+  local b; b=$(find_text "$1"); [ -z "$b" ] && return 1
   set -- $b
   A shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 ))
 }
+# Other apps' "isn't responding" popups (a busy emulator) are waved away; our own one fails the test.
+popups() {
+  local x; x=$(ui)
+  if echo "$x" | grep -q "Mzansi Go isn't responding"; then echo "MZANSI GO IS NOT RESPONDING"; shot zz-anr; exit 1; fi
+  if echo "$x" | grep -q "isn't responding"; then echo "closing another app's not-responding popup"; tap_text "Wait"; sleep 2; fi
+}
+# Pass if text $2 is on the visible screen ($1 = step name).
+expect() {
+  popups
+  if [ -n "$(find_text "$2")" ]; then echo "OK   $1: \"$2\" on screen"; else echo "FAIL $1: \"$2\" not on screen"; FAILS=$((FAILS + 1)); fi
+}
 crashed() { A logcat -d -b crash > "$OUT/crash.txt"; grep -q "$PKG" "$OUT/crash.txt"; }
 
+# Let a freshly booted emulator finish its own start-up work first.
+for i in $(seq 1 30); do [ "$(A shell getprop sys.boot_completed | tr -d '\r')" = "1" ] && break; sleep 2; done
+sleep 30
+SIZE=$(A shell wm size | tail -1 | tr -d '\r' | sed 's/.*: //')
+W=${SIZE%x*}; H=${SIZE#*x}
+echo "screen $W x $H"
 A logcat -c
 A install -r "$APK" || exit 1
 for p in ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION ACCESS_BACKGROUND_LOCATION ACTIVITY_RECOGNITION POST_NOTIFICATIONS; do
   A shell pm grant $PKG android.permission.$p 2>/dev/null || true
 done
+timeout 400 adb logcat -v time > "$OUT/live-logcat.txt" 2>&1 &
+timeout 400 adb shell top -b -d 3 -m 12 > "$OUT/live-top.txt" 2>&1 &
 A shell monkey -p $PKG -c android.intent.category.LAUNCHER 1 >/dev/null
-sleep 25
+sleep 20
 shot 01-open
+expect "app opens on setup" "SET-UP 1 OF 8"
 
 for i in 1 2 3 4 5 6 7 8; do
+  popups
   if tap_text "NEXT"; then sleep 3; shot "02-wizard-$i"; continue; fi
   if tap_text "ALLOW + START"; then sleep 8; shot 03-after-wizard; fi
   break
 done
 
-SIZE=$(A shell wm size | tail -1 | tr -d '\r' | sed 's/.*: //')
-W=${SIZE%x*}; H=${SIZE#*x}
-echo "screen $W x $H"
 sleep 3; shot 04-home
-A logcat -d > "$OUT/logcat-home.txt"
-# Live log + CPU to the host, so a freeze still leaves a record.
-timeout 300 adb logcat -v time > "$OUT/live-logcat.txt" 2>&1 &
-timeout 300 adb shell top -b -d 2 -m 12 > "$OUT/live-top.txt" 2>&1 &
-sleep 2
+expect "Home after setup" "START"
 # Swipe in the middle of the screen: the outer edges are Android's own back gesture.
-echo "swipe left to History"
 A shell input swipe $((W*4/5)) $((H*2/5)) $((W/5)) $((H*2/5)) 350; sleep 4; shot 05-history
-echo "swipe right back to Home"
+expect "swipe left opens History" "History"
 A shell input swipe $((W/5)) $((H*2/5)) $((W*4/5)) $((H*2/5)) 350; sleep 4; shot 06-home-again
-echo "tap the weekly totals (opens Stats without a swipe)"
-A shell input tap $((W/2)) $((H/6)); sleep 6; shot 07-stats
-echo "swipe left back to Home"
+expect "swipe right goes back Home" "START"
+A shell input swipe $((W/5)) $((H*2/5)) $((W*4/5)) $((H*2/5)) 350; sleep 5; shot 07-stats
+expect "swipe right opens Stats" "Stats"
 A shell input swipe $((W*4/5)) $((H*2/5)) $((W/5)) $((H*2/5)) 350; sleep 4; shot 08-home-from-stats
+expect "swipe left goes back Home" "START"
 
 A logcat -d > "$OUT/logcat.txt" || echo "logcat timed out"
-if crashed || grep -q "FATAL EXCEPTION" "$OUT/logcat.txt" "$OUT/logcat-home.txt"; then
-  echo "APP CRASHED"; exit 1
-fi
+if crashed; then echo "APP CRASHED"; exit 1; fi
 A shell pidof $PKG >/dev/null || { echo "app is not running (or the emulator stopped answering)"; exit 1; }
+[ "$FAILS" -gt 0 ] && { echo "$FAILS screen check(s) failed"; exit 1; }
 echo "SMOKE TEST PASSED"
