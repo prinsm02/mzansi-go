@@ -35,7 +35,15 @@
       "expo-sqlite",
       "expo-secure-store",
       "expo-sharing",
-      "expo-build-properties",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "enableMinifyInReleaseBuilds": false,
+            "enableShrinkResourcesInReleaseBuilds": false
+          }
+        }
+      ],
       "expo-font",
       [
         "expo-image-picker",
