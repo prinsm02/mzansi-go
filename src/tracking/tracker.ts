@@ -5,6 +5,7 @@ import * as TaskManager from 'expo-task-manager';
 import * as Speech from 'expo-speech';
 import { Pedometer } from 'expo-sensors';
 import * as Haptics from 'expo-haptics';
+import { Platform } from 'react-native';
 
 // Felt in the hand or pocket: buzzes on start, pause, resume, finish, GPS lock and every km.
 const buzz = (kind: 'start' | 'tap' | 'split' | 'done') => {
@@ -55,6 +56,9 @@ let nextCallout = 0; // metres
 let splitD = 0; // metres into the current split
 let splitT = 0; // seconds into the current split
 let watchSub: Location.LocationSubscription | null = null;
+// Android cannot ask for past steps (iPhone can), so it counts them live while recording.
+let stepSub: { remove: () => void } | null = null;
+let liveSteps = 0;
 const listeners = new Set<(l: Live) => void>();
 
 export const getLive = () => live;
@@ -179,6 +183,10 @@ export async function ensurePermissions(): Promise<PermissionResult> {
 }
 
 async function startGps(sport: Sport) {
+  if (Platform.OS === 'android' && sport === 'run' && !stepSub) {
+    liveSteps = 0;
+    try { if (await Pedometer.isAvailableAsync()) stepSub = Pedometer.watchStepCount((r) => { liveSteps = r.steps; }); } catch { /* cadence is optional */ }
+  }
   const opts = {
     accuracy: Location.Accuracy.BestForNavigation,
     distanceInterval: 0, // every fix (~1 per second): the filter decides what counts, and auto-pause needs fixes while standing
@@ -209,6 +217,8 @@ async function stopGps() {
   }
   watchSub?.remove();
   watchSub = null;
+  stepSub?.remove();
+  stepSub = null;
   live.mode = 'none';
 }
 
@@ -287,8 +297,8 @@ export async function finish(): Promise<{ id: string; stats: Stats } | null> {
     // Steps come from the iPhone motion chip (it counts even while the app sleeps), so ask for the whole session.
     try {
       if (await Pedometer.isAvailableAsync()) {
-        const r = await Pedometer.getStepCountAsync(new Date(live.startedAt), new Date());
-        if (r.steps > 0) meta.cadenceSpm = Math.round(r.steps / (stats.movingS / 60));
+        const steps = Platform.OS === 'android' ? liveSteps : (await Pedometer.getStepCountAsync(new Date(live.startedAt), new Date())).steps;
+        if (steps > 0) meta.cadenceSpm = Math.round(steps / (stats.movingS / 60));
       }
     } catch {
       // cadence is optional

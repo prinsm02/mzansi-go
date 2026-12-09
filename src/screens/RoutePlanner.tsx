@@ -7,6 +7,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import MapView, { Circle, Marker, Polyline } from 'react-native-maps';
+import { MAP_LOOK, MAPS_OK, NO_MAP_NOTE, PathSketch } from '../ui/maps.tsx';
 import Svg, { Path } from 'react-native-svg';
 import * as Location from 'expo-location';
 import * as Haptics from 'expo-haptics';
@@ -255,7 +256,15 @@ export default function RoutePlanner({ onBack, onStart }: { onBack: () => void; 
     <SafeAreaView style={T.screen}>
       <BackBar onBack={onBack} title="Plan a route" />
       <ScrollView contentContainerStyle={{ padding: 20, paddingTop: 6, gap: 14, paddingBottom: 40 }} keyboardShouldPersistTaps="handled">
-        <MapView ref={map} style={{ height: 270, borderRadius: 12 }} showsUserLocation userInterfaceStyle="dark" mapType="mutedStandard"
+        {!MAPS_OK ? (
+          <PathSketch height={270} note={shown ? undefined : NO_MAP_NOTE + ' Type the finish address for A to B.'}
+            lines={shown ? [{ coords: shown.coords.map(toMap), color: C.coral }] : []}
+            dots={[
+              ...((shown ? shown.coords[0] : start) ? [{ at: toMap(shown ? shown.coords[0] : (start as LL)), color: '#44dd88' }] : []),
+              ...(kind === 'ab' && (shown ? shown.coords.length : end) ? [{ at: toMap(shown ? shown.coords[shown.coords.length - 1] : (end as LL)), color: '#ff4444' }] : []),
+            ]} />
+        ) : (
+        <MapView ref={map} style={{ height: 270, borderRadius: 12 }} showsUserLocation {...MAP_LOOK}
           initialRegion={{ latitude: start?.lat ?? -26.2, longitude: start?.lon ?? 28.04, latitudeDelta: start ? 0.08 : 8, longitudeDelta: start ? 0.08 : 8 }}
           onPress={(e) => {
             if ((e.nativeEvent as { action?: string }).action === 'marker-press') return; // a tap on a pin, not the map
@@ -280,6 +289,7 @@ export default function RoutePlanner({ onBack, onStart }: { onBack: () => void; 
             <Marker coordinate={toMap(shown ? shown.coords[shown.coords.length - 1] : (end as LL))} pinColor="red" title="Finish" />
           ) : null}
         </MapView>
+        )}
         {addingSpot ? (
           <View style={{ marginTop: -6, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#2a1f0d', borderRadius: 10, paddingVertical: 8, paddingHorizontal: 12 }}>
             <Text style={{ color: '#ffb020', fontSize: 13, fontWeight: '700' }}>Tap the map where you never want to ride</Text>
@@ -412,11 +422,11 @@ export default function RoutePlanner({ onBack, onStart }: { onBack: () => void; 
               <Text style={T.label}>Safety</Text>
               <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
                 <Tag label="Avoid crime hotspots" on={useHot} onPress={toggleHot} />
-                <Tag label={addingSpot ? 'Tap the map…' : '+ Avoid spot'} on={addingSpot} onPress={() => setAddingSpot(!addingSpot)} />
+                {MAPS_OK ? <Tag label={addingSpot ? 'Tap the map…' : '+ Avoid spot'} on={addingSpot} onPress={() => setAddingSpot(!addingSpot)} /> : null}
               </View>
               <Text style={T.small}>
-                {useHot ? 'Red circles: the worst SAPS areas for street robbery (Jul-Sep 2025 and 2026). ' : ''}
-                {spots.length ? `${spots.length} avoid spot${spots.length > 1 ? 's' : ''} (orange): routes never go there. Tap one to remove it.` : 'Add your own spots routes must never use.'}
+                {useHot ? (MAPS_OK ? 'Red circles: the worst SAPS areas for street robbery (Jul-Sep 2025 and 2026). ' : 'Routes go around the worst SAPS areas for street robbery (Jul-Sep 2025 and 2026). ') : ''}
+                {!MAPS_OK ? (spots.length ? `${spots.length} avoid spot${spots.length > 1 ? 's' : ''}: routes never go there.` : '') : spots.length ? `${spots.length} avoid spot${spots.length > 1 ? 's' : ''} (orange): routes never go there. Tap one to remove it.` : 'Add your own spots routes must never use.'}
               </Text>
             </View>
 

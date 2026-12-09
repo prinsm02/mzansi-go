@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.4.0
+
+- **Android version.** Same app on Android phones (package `com.mzansigo.app`), built by GitHub Actions next to the iPhone build and signed with the private Mzansi Go key, so later Android updates install over it.
+  - Records with the screen off through a "Recording your session" notification (Android's rule for background GPS).
+  - Running cadence: Android counts steps live during the run (the iPhone reads them from the motion chip afterwards).
+  - Maps: Google Maps on Android, Apple Maps on iPhone. Google Maps needs a key from the owner's Google Cloud account (GitHub secret `GOOGLE_MAPS_ANDROID_KEY`); until it exists, Android draws your routes on a plain dark card, and the route planner takes the finish as a typed address (avoid spots need the map).
+  - MG race bib icon as the Android round icon.
+- Every build is installed on an Android emulator, clicked through (setup, swipe to Stats and History) and checked for crashes before it is published.
+- Releases: one tag publishes the iPhone .ipa and the Android .apk together, and older releases are removed automatically.
+
 ## 1.3.0
 
 - **Swipe right on Home opens Stats** (Stats | Home | History). Swipe left is still History; tapping the weekly totals still opens Stats too.

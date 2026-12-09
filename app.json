@@ -2,7 +2,7 @@
   "expo": {
     "name": "Mzansi Go",
     "slug": "mzansi-go",
-    "version": "1.3.0",
+    "version": "1.4.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -27,7 +27,9 @@
           "locationAlwaysAndWhenInUsePermission": "Mzansi Go records your run, ride or swim route while the screen is locked.",
           "locationWhenInUsePermission": "Mzansi Go uses your location to record your route.",
           "isIosBackgroundLocationEnabled": true,
-          "motionUsagePermission": "Mzansi Go counts your steps to show your running cadence."
+          "motionUsagePermission": "Mzansi Go counts your steps to show your running cadence.",
+          "isAndroidBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": true
         }
       ],
       "expo-sqlite",
@@ -53,6 +55,32 @@
         }
       ]
     ],
-    "backgroundColor": "#0B0B0D"
+    "backgroundColor": "#0B0B0D",
+    "android": {
+      "package": "com.mzansigo.app",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundColor": "#f5f3f3"
+      },
+      "permissions": [
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_BACKGROUND_LOCATION",
+        "FOREGROUND_SERVICE",
+        "FOREGROUND_SERVICE_LOCATION",
+        "ACTIVITY_RECOGNITION",
+        "VIBRATE",
+        "POST_NOTIFICATIONS"
+      ],
+      "blockedPermissions": [
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.SYSTEM_ALERT_WINDOW"
+      ]
+    },
+    "extra": {
+      "androidMaps": false
+    }
   }
 }

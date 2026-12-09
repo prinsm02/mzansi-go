@@ -3,6 +3,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import MapView, { Polyline } from 'react-native-maps';
+import { MAP_LOOK, MAPS_OK, NO_MAP_NOTE, PathSketch } from '../ui/maps.tsx';
 import { useKeepAwake } from 'expo-keep-awake';
 import { BackBar, Btn, C, Hero, HoldBtn, Stat, T } from '../ui/kit.tsx';
 import { activeSeconds, currentSpeed, getLive, onLive, pause, resume, finish, type Live } from '../tracking/tracker.ts';
@@ -63,7 +64,12 @@ export default function LiveScreen({ onFinished, onBack }: { onFinished: (id: st
         ) : null}
         {s.showMap || guide ? (
           live.path.length > 0 || guideLine ? (
-            <MapView ref={map} style={{ height: guide ? 200 : 150, borderRadius: 12 }} showsUserLocation followsUserLocation={!live.path.length} userInterfaceStyle="dark" mapType="mutedStandard"
+            !MAPS_OK ? (
+              <PathSketch height={guide ? 200 : 150} note={live.path.length < 2 ? NO_MAP_NOTE : undefined}
+                lines={[...(guideLine ? [{ coords: guideLine, color: 'rgba(240,240,240,0.45)', width: 6 }] : []), { coords: live.path, color: C.coral, width: 4 }]}
+                dots={live.path.length ? [{ at: live.path[live.path.length - 1], color: '#4a9eff', r: 7 }] : []} />
+            ) :
+            <MapView ref={map} style={{ height: guide ? 200 : 150, borderRadius: 12 }} showsUserLocation followsUserLocation={!live.path.length} {...MAP_LOOK}
               initialCamera={{ center: live.path[0] ?? guideLine![0], zoom: guide ? 15 : 16, heading: 0, pitch: 0 }}>
               {guideLine ? <Polyline coordinates={guideLine} strokeColor="rgba(240,240,240,0.55)" strokeWidth={6} /> : null}
               {live.path.length > 1 ? <Polyline coordinates={live.path} strokeColor={C.coral} strokeWidth={4} /> : null}

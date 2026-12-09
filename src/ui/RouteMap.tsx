@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import MapView, { Marker, Polyline } from 'react-native-maps';
 import { C, T } from './kit.tsx';
+import { MAP_LOOK, MAPS_OK, PathSketch } from './maps.tsx';
 import { paceRuns, runsUpTo, TIER_COLOR, type LatLng } from '../lib/route.ts';
 import type { TrackPoint } from '../lib/geo.ts';
 
@@ -42,6 +43,14 @@ export default function RouteMap({ points, height }: { points: TrackPoint[]; hei
   };
 
   if (!region || !path.length) return null;
+  if (!MAPS_OK) {
+    // Android without the Google Maps key: the route by pace on a plain card.
+    return (
+      <PathSketch height={height}
+        lines={runs.length ? runs.map((r) => ({ coords: r.coords, color: TIER_COLOR[r.tier], width: 5 })) : [{ coords: path, color: C.coral }]}
+        dots={[{ at: path[0], color: '#44dd88' }, { at: path[path.length - 1], color: '#ff4444' }]} />
+    );
+  }
   const playing = shown != null;
   const drawn = playing ? runsUpTo(path[0], steps, shown) : [];
   const head = playing ? (shown > 0 ? steps[shown - 1].to : path[0]) : null;
@@ -59,9 +68,7 @@ export default function RouteMap({ points, height }: { points: TrackPoint[]; hei
           zoomEnabled={false}
           rotateEnabled={false}
           pitchEnabled={false}
-          toolbarEnabled={false}
-          userInterfaceStyle="dark"
-          mapType="mutedStandard"
+          {...MAP_LOOK}
         >
           {playing ? (
             <>

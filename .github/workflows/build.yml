@@ -1,0 +1,178 @@
+# Builds Mzansi Go for iPhone and Android on GitHub's free runners.
+# iPhone: an UNSIGNED .ipa (iLoader / SideStore sign it with your own Apple ID on install).
+# Android: an .apk signed with the private Mzansi Go key (GitHub secrets ANDROID_KEYSTORE_B64 + ANDROID_KEYSTORE_PASSWORD),
+#          then installed on an Android emulator, clicked through and checked for crashes.
+# A tag like v1.4.0 publishes both files as one GitHub release and removes every older release (only the newest stays).
+# Run it: push a tag, or Actions tab > "Build app" > Run workflow (builds only, no release).
+name: Build app
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install JavaScript packages
+        run: npm ci
+
+      - name: Unit tests (GPS maths, GPX, CSV, route planner)
+        run: node --experimental-strip-types --test src/lib/geo.test.ts src/lib/route.test.ts src/lib/acwr.test.ts src/lib/planner.test.ts
+
+      - name: Generate the native iOS project
+        run: npx expo prebuild --platform ios --clean --no-install
+
+      - name: Install CocoaPods
+        working-directory: ios
+        run: pod install
+
+      - name: Build (unsigned)
+        working-directory: ios
+        run: |
+          WS=$(ls -d *.xcworkspace | head -1)
+          SCHEME="${WS%.xcworkspace}"
+          echo "Workspace: $WS  Scheme: $SCHEME"
+          set -o pipefail
+          xcodebuild -workspace "$WS" -scheme "$SCHEME" -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/MzansiGo.xcarchive" archive \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" | tail -60
+
+      - name: Package .ipa
+        run: |
+          cd "$RUNNER_TEMP"
+          mkdir -p Payload
+          cp -R MzansiGo.xcarchive/Products/Applications/*.app Payload/
+          zip -qry MzansiGo.ipa Payload
+          ls -la MzansiGo.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MzansiGo-ipa
+          path: ${{ runner.temp }}/MzansiGo.ipa
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+
+      - name: Install JavaScript packages
+        run: npm ci
+
+      - name: Unit tests
+        run: node --experimental-strip-types --test src/lib/geo.test.ts src/lib/route.test.ts src/lib/acwr.test.ts src/lib/planner.test.ts
+
+      - name: Google Maps key (only if the secret exists)
+        env:
+          GOOGLE_MAPS_ANDROID_KEY: ${{ secrets.GOOGLE_MAPS_ANDROID_KEY }}
+        run: node .github/scripts/maps-key.mjs
+
+      - name: Generate the native Android project
+        run: npx expo prebuild --platform android --clean --no-install
+
+      - name: Build release .apk (phones = arm64, emulator = x86_64)
+        working-directory: android
+        run: ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a,x86_64 --no-daemon --stacktrace | tail -40
+
+      - name: Sign with the Mzansi Go key
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -e
+          BT="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/upload.p12"
+          "$BT/apksigner" sign --ks "$RUNNER_TEMP/upload.p12" --ks-type PKCS12 --ks-pass env:KS_PASS \
+            --ks-key-alias mzansigo --key-pass env:KS_PASS \
+            --out "$RUNNER_TEMP/MzansiGo.apk" android/app/build/outputs/apk/release/app-release.apk
+          rm -f "$RUNNER_TEMP/upload.p12"
+          "$BT/apksigner" verify --print-certs "$RUNNER_TEMP/MzansiGo.apk" | grep -E "SHA-1|SHA-256 digest|DN"
+          ls -la "$RUNNER_TEMP/MzansiGo.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MzansiGo-apk
+          path: ${{ runner.temp }}/MzansiGo.apk
+
+  android-test:
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: MzansiGo-apk
+          path: apk
+
+      - name: Enable KVM (fast emulator)
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Install, open, click through, check for crashes
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: bash .github/scripts/smoke-android.sh apk/MzansiGo.apk smoke
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-smoke-screenshots
+          path: smoke
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [ios, android, android-test]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          pattern: MzansiGo-*
+          merge-multiple: true
+
+      - name: Publish this version
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            out/MzansiGo.ipa
+            out/MzansiGo.apk
+
+      - name: Keep only the newest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName -q '.[].tagName' \
+            | grep -vx "$GITHUB_REF_NAME" \
+            | while read -r t; do echo "removing old release $t"; gh release delete "$t" --repo "$GITHUB_REPOSITORY" --cleanup-tag -y; done
