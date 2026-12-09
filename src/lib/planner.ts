@@ -6,7 +6,7 @@
 // roads tagged bicycle=no / foot=no. On top of that, legalCheck() reads the road tags of EVERY piece of
 // the finished route and flags anything that slipped through, so the app can refuse to save it.
 //
-// v1.3.0 (8 Dec 2026, owner's notes): rides use our own BRouter profile (rideProfile.ts): busy roads avoided
+// v1.3.0 (8 Dec 2026): rides use our own BRouter profile (rideProfile.ts): busy roads avoided
 // harder (more in weekday rush hours), gravel / dirt / broken roads avoided, and no dead-end detours: the server
 // cuts the down-a-road-and-back-again stubs at turn points, and trimSpurs() removes any that are left.
 // Street-crime hotspots (SAPS figures, data/hotspots.ts) and the rider's own avoid spots are sent as no-go circles.

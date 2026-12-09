@@ -21,7 +21,6 @@ export default function Splash() {
         </Text>
         <View style={{ alignItems: 'center', gap: 3, marginTop: -6 }}>
           <Text style={{ color: C.dim, fontSize: 12, fontStyle: 'italic' }}>Run · Ride · Swim</Text>
-          <Text style={{ color: '#555', fontSize: 11, fontStyle: 'italic' }}>First version 14 Nov 2026</Text>
         </View>
       </Animated.View>
     </View>
