@@ -121,6 +121,10 @@ jobs:
     needs: android
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        gpu: [swiftshader_indirect, swangle_indirect, guest]
     steps:
       - uses: actions/checkout@v4
 
@@ -145,12 +149,13 @@ jobs:
           ram-size: 4096M
           cores: 3
           disable-animations: true
+          emulator-options: -no-window -gpu ${{ matrix.gpu }} -noaudio -no-boot-anim -camera-back none -no-snapshot
           script: bash .github/scripts/smoke-android.sh apk/MzansiGo.apk smoke
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: android-smoke-screenshots
+          name: android-smoke-${{ matrix.gpu }}
           path: smoke
 
   release:
