@@ -41,10 +41,19 @@ W=${SIZE%x*}; H=${SIZE#*x}
 echo "screen $W x $H"
 sleep 3; shot 04-home
 A logcat -d > "$OUT/logcat-home.txt"
+# Live log + CPU to the host, so a freeze still leaves a record.
+timeout 300 adb logcat -v time > "$OUT/live-logcat.txt" 2>&1 &
+timeout 300 adb shell top -b -d 2 -m 12 > "$OUT/live-top.txt" 2>&1 &
+sleep 2
 # Swipe in the middle of the screen: the outer edges are Android's own back gesture.
-A shell input swipe $((W/5)) $((H*2/5)) $((W*4/5)) $((H*2/5)) 350; sleep 5; shot 05-swipe-right-stats
-A shell input swipe $((W*4/5)) $((H*2/5)) $((W/5)) $((H*2/5)) 350; sleep 3; shot 05b-back-home
-A shell input swipe $((W*4/5)) $((H*2/5)) $((W/5)) $((H*2/5)) 350; sleep 4; shot 06-swipe-left-history
+echo "swipe left to History"
+A shell input swipe $((W*4/5)) $((H*2/5)) $((W/5)) $((H*2/5)) 350; sleep 4; shot 05-history
+echo "swipe right back to Home"
+A shell input swipe $((W/5)) $((H*2/5)) $((W*4/5)) $((H*2/5)) 350; sleep 4; shot 06-home-again
+echo "tap the weekly totals (opens Stats without a swipe)"
+A shell input tap $((W/2)) $((H/6)); sleep 6; shot 07-stats
+echo "swipe left back to Home"
+A shell input swipe $((W*4/5)) $((H*2/5)) $((W/5)) $((H*2/5)) 350; sleep 4; shot 08-home-from-stats
 
 A logcat -d > "$OUT/logcat.txt" || echo "logcat timed out"
 if crashed || grep -q "FATAL EXCEPTION" "$OUT/logcat.txt" "$OUT/logcat-home.txt"; then
