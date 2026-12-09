@@ -66,13 +66,15 @@ sleep 3; shot 04-home
 expect "Home after setup" "START"
 # Swipe in the middle of the screen (the outer edges are Android's own back gesture).
 # A slow emulator sometimes drops a swipe, so each one is tried up to 3 times until the screen shows.
-L() { A shell input swipe $((W*4/5)) $((H*2/5)) $((W/5)) $((H*2/5)) 250; }
-R() { A shell input swipe $((W/5)) $((H*2/5)) $((W*4/5)) $((H*2/5)) 250; }
+# Each retry swipes at a different height ($Y), so a button under the finger cannot block every try.
+Y=2
+L() { A shell input swipe $((W*3/4)) $((H*Y/10)) $((W/6)) $((H*Y/10)) 300; }
+R() { A shell input swipe $((W/4)) $((H*Y/10)) $((W*5/6)) $((H*Y/10)) 300; }
 go() { # go <step name> <L|R> <text that must show> <screenshot>
   for t in 1 2 3; do
     popups
     [ -n "$(find_text "$3")" ] && [ "$t" -gt 1 ] && break
-    $2; sleep 4
+    Y=$(( t == 1 ? 8 : t == 2 ? 5 : 3 )); $2; sleep 4
     [ -n "$(find_text "$3")" ] && break
     echo "  ($1: swipe not taken, try $((t + 1)))"
   done
