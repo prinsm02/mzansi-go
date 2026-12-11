@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
   ascent, bearing, clearOf, dist, hotspotsNear, insideCircles, isRushHour, legalCheck, loopWaypoints, makePlan, move, parseBrouter, profileFor, profileParams,
   resetRideProfile, reuseShare, rideProfileId, routeGpx, routeUrl, trimSpurs, type Fetcher, type LL, type Way,
-  setRouteServer, routeServer, triangleWaypoints, TRIANGLE_PERIM, TURN_COST, BROUTER, overlapShare, trail,
+  setRouteServer, routeServer, triangleWaypoints, TRIANGLE_PERIM, TURN_COST, BROUTER, overlapShare, trail, cutExcursions,
 } from './planner.ts';
 import { HOTSPOTS } from '../data/hotspots.ts';
 
@@ -264,4 +264,23 @@ test('the same road twice is seen, also on the other side of a dual carriageway'
   assert.ok(overlapShare(sq) < 0.03, String(overlapShare(sq)));
   const c = trail(out, 100, 100);
   assert.ok(c.length > 3 && c.every((k) => k.weight === 12));
+});
+
+test('a turn point down a driveway with a turning circle is cut out, the loop itself is not', () => {
+  const road = Array.from({ length: 60 }, (_, i) => ({ lat: -26, lon: 28 + 0.0001 * i })); // 600 m east
+  const j = road[30];
+  const drive = Array.from({ length: 15 }, (_, i) => ({ lat: j.lat - 0.0001 * (i + 1), lon: j.lon })); // 165 m south
+  const circle = Array.from({ length: 8 }, (_, k) => ({ lat: drive[14].lat - 0.0002 * Math.sin((k / 8) * 2 * Math.PI), lon: j.lon + 0.0002 * Math.cos((k / 8) * 2 * Math.PI) - 0.0002 }));
+  const back = drive.slice().reverse().map((p) => ({ lat: p.lat, lon: p.lon + 0.00003 })); // back up the other side
+  const route = [...road.slice(0, 31), ...drive, ...circle, ...back, ...road.slice(31)];
+  const cut = cutExcursions(route);
+  assert.ok(cut.length <= road.length + 2, String(cut.length));
+  // a 5 km square loop keeps its start and finish
+  const sq = [
+    ...Array.from({ length: 50 }, (_, i) => ({ lat: -26 + 0.0002 * i, lon: 28 })),
+    ...Array.from({ length: 50 }, (_, i) => ({ lat: -25.99, lon: 28 + 0.0002 * i })),
+    ...Array.from({ length: 50 }, (_, i) => ({ lat: -25.99 - 0.0002 * i, lon: 28.01 })),
+    ...Array.from({ length: 51 }, (_, i) => ({ lat: -26, lon: 28.01 - 0.0002 * i })),
+  ];
+  assert.equal(cutExcursions(sq).length, sq.length);
 });

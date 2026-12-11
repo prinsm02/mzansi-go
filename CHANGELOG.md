@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5.4
+
+- **No more detours into driveways or dead ends.** Any part of a route that leaves a spot and comes back to it (within 20 m) after up to 3 km is cut out: a turn point down a school driveway with a turning circle, a dead end, a block ridden round and back.
+- **No shared road at the start and finish.** The roads ridden at the start are now protected right up to 50 m from the start (was 150 m), so the way home uses other roads. Linden 80 km loop: shared start under 50 m, repeated road under 1 %.
+
 ## 1.5.3
 
 - **Loops are full loops: never the same road twice.** A loop is now built in three parts, and each part pays a lot to use any road the parts before it used (also the other side of a dual carriageway), so there is no stem ridden out and back at the start and finish, and no going down a road and back up it. Any down-and-back left where two parts meet is cut out, and a loop that still repeats more than 4 % of its road is thrown away and tried in another direction. Measured on an 80 km loop from Linden: 9.4 km of repeated road before, none now (only a few crossings of its own path). A to B detours work the same way.

@@ -2,7 +2,7 @@
   "expo": {
     "name": "Mzansi Go",
     "slug": "mzansi-go",
-    "version": "1.5.3",
+    "version": "1.5.4",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -68,7 +68,7 @@
     "backgroundColor": "#0B0B0D",
     "android": {
       "package": "com.mzansigo.app",
-      "versionCode": 5,
+      "versionCode": 6,
       "adaptiveIcon": {
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundColor": "#f5f3f3"

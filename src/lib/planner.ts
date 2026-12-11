@@ -480,6 +480,38 @@ export function overlapShare(coords: LL[], near = 25, gap = 300): number {
   return Math.min(1, (2 * over) / Math.max(1, pts[pts.length - 1].m));
 }
 
+/**
+ * Cuts out detours that leave a spot and come back to it (within 20 m) after 60 m to `maxM`: a turn point down a
+ * driveway or a dead end with a turning circle, or a block ridden round and back. The route's own start / finish join
+ * is never cut (the limit is also at most a quarter of the whole route).
+ */
+export function cutExcursions<P extends LL>(coords: P[], maxM = 3000): P[] {
+  let c = coords;
+  for (let pass = 0; pass < 6; pass++) {
+    const x = cumulative(c);
+    const limit = Math.min(maxM, x[x.length - 1] * 0.25);
+    // points in a grid of ~40 m cells, so each point only looks at its neighbours
+    const cell = 0.0004;
+    const grid = new Map<string, number[]>();
+    const key = (p: LL, dx = 0, dy = 0) => `${Math.floor(p.lat / cell) + dy},${Math.floor(p.lon / cell) + dx}`;
+    c.forEach((p, i) => { const k = key(p); (grid.get(k) ?? grid.set(k, []).get(k)!).push(i); });
+    let cut: [number, number] | null = null;
+    for (let i = 0; i < c.length && !cut; i++) {
+      let far = -1; // the furthest point that comes back to within 20 m of i, inside the limit
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        for (const j of grid.get(key(c[i], dx, dy)) ?? []) {
+          const d = x[j] - x[i];
+          if (j > far && d >= 60 && d <= limit && dist(c[i], c[j]) <= 20) far = j;
+        }
+      }
+      if (far > i + 1) cut = [i, far];
+    }
+    if (!cut) break;
+    c = [...c.slice(0, cut[0] + 1), ...c.slice(cut[1] + 1)];
+  }
+  return c;
+}
+
 /** Weighted no-go circles along a road already ridden, so the next part of the route takes other roads. */
 export function trail(coords: LL[], skipStartM: number, skipEndM: number, maxN = 60, r = 35, weight = 12): Avoid[] {
   const x = cumulative(coords);
@@ -500,9 +532,9 @@ function finish(req: PlanRequest, legs: Leg[], end: LL, b: number, mirror: boole
   let coords = legs.flatMap((l, i) => (i ? l.coords.slice(1) : l.coords));
   let ways = legs.flatMap((l) => l.ways);
   let distanceM = legs.reduce((s, l) => s + l.lengthM, 0);
-  if (legs.length > 1) {
-    // a down-and-back stub where two parts meet (at a turn point) is cut out
-    const cut = trimSpurs(coords);
+  if (!mirror) {
+    // down-and-back stubs and come-back-to-the-same-spot detours (a turn point in a driveway) are cut out
+    const cut = cutExcursions(trimSpurs(coords));
     if (cut.length < coords.length) { distanceM = Math.max(0, distanceM - (pathLength(coords) - pathLength(cut))); coords = cut; }
   }
   if (mirror) {
@@ -560,10 +592,10 @@ async function legsAvoiding(points: LL[], cx: { ctx: RouteCtx }, req: PlanReques
   const legs: Leg[] = [];
   for (let i = 0; i + 1 < points.length; i++) {
     const last = closed && i + 2 === points.length; // the part back to the start
-    const extra = legs.flatMap((l, k) => trail(l.coords, k === 0 && last ? 150 : (k === 0 ? 0 : 150), k === legs.length - 1 ? 150 : 0));
+    const extra = legs.flatMap((l, k) => trail(l.coords, k === 0 && last ? 50 : 0, k === legs.length - 1 ? 50 : 0));
     // the start of the first part stays open (the route starts there); circles never touch the start or turn points
     const pts = [points[i], points[i + 1]];
-    const safe = extra.filter((c) => pts.every((q) => dist(q, c) > c.r + 60));
+    const safe = extra.filter((c) => pts.every((q) => dist(q, c) > c.r + 15)); // a circle holding a route point is ignored by the server
     const sub = { ctx: { ...cx.ctx, avoid: [...(cx.ctx.avoid ?? []), ...safe] } };
     legs.push(await via(pts, sub, req, fetcher));
     cx.ctx = { ...sub.ctx, avoid: cx.ctx.avoid }; // keep a re-uploaded profile, not the extra circles
