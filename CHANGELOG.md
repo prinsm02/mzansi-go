@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.5.5
+
+- **Come-back detours caught everywhere.** The check now looks every 5 m with a 30 m margin, so a side road or driveway ridden in and out (also when in and out are on the two sides of its mouth) is cut out, up to 3 km long. Six test loops from Linden: the 400 to 900 m in-and-out side trips at turn points are gone.
+
 ## 1.5.4
 
 - **No more detours into driveways or dead ends.** Any part of a route that leaves a spot and comes back to it (within 20 m) after up to 3 km is cut out: a turn point down a school driveway with a turning circle, a dead end, a block ridden round and back.

@@ -485,29 +485,39 @@ export function overlapShare(coords: LL[], near = 25, gap = 300): number {
  * driveway or a dead end with a turning circle, or a block ridden round and back. The route's own start / finish join
  * is never cut (the limit is also at most a quarter of the whole route).
  */
-export function cutExcursions<P extends LL>(coords: P[], maxM = 3000): P[] {
+export function cutExcursions<P extends LL>(coords: P[], maxM = 3000, near = 30): P[] {
   let c = coords;
-  for (let pass = 0; pass < 6; pass++) {
-    const x = cumulative(c);
-    const limit = Math.min(maxM, x[x.length - 1] * 0.25);
-    // points in a grid of ~40 m cells, so each point only looks at its neighbours
-    const cell = 0.0004;
+  for (let pass = 0; pass < 8; pass++) {
+    // points every 5 m, each knowing the route piece it sits on (so the two sides of a driveway mouth also match)
+    const d: { lat: number; lon: number; m: number; seg: number }[] = [{ lat: c[0].lat, lon: c[0].lon, m: 0, seg: 0 }];
+    for (let i = 1; i < c.length; i++) {
+      const L = dist(c[i - 1], c[i]);
+      const n = Math.max(1, Math.ceil(L / 5));
+      for (let k = 1; k <= n; k++) {
+        d.push({ lat: c[i - 1].lat + ((c[i].lat - c[i - 1].lat) * k) / n, lon: c[i - 1].lon + ((c[i].lon - c[i - 1].lon) * k) / n, m: d[d.length - 1].m + L / n, seg: i - 1 });
+      }
+    }
+    const total = d[d.length - 1].m;
+    const limit = Math.min(maxM, total * 0.25);
+    const cell = 0.0004; // about 40 m
     const grid = new Map<string, number[]>();
     const key = (p: LL, dx = 0, dy = 0) => `${Math.floor(p.lat / cell) + dy},${Math.floor(p.lon / cell) + dx}`;
-    c.forEach((p, i) => { const k = key(p); (grid.get(k) ?? grid.set(k, []).get(k)!).push(i); });
+    d.forEach((p, i) => { const k = key(p); (grid.get(k) ?? grid.set(k, []).get(k)!).push(i); });
     let cut: [number, number] | null = null;
-    for (let i = 0; i < c.length && !cut; i++) {
-      let far = -1; // the furthest point that comes back to within 20 m of i, inside the limit
+    for (let i = 0; i < d.length && !cut; i++) {
+      let far = -1; // the furthest point that comes back to within `near` m, more than 60 m and at most `limit` further on
       for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-        for (const j of grid.get(key(c[i], dx, dy)) ?? []) {
-          const d = x[j] - x[i];
-          if (j > far && d >= 60 && d <= limit && dist(c[i], c[j]) <= 20) far = j;
+        for (const j of grid.get(key(d[i], dx, dy)) ?? []) {
+          const m = d[j].m - d[i].m;
+          if (j > far && m >= 60 && m <= limit && dist(d[i], d[j]) <= near) far = j;
         }
       }
-      if (far > i + 1) cut = [i, far];
+      if (far > i && d[far].seg > d[i].seg) cut = [i, far];
     }
     if (!cut) break;
-    c = [...c.slice(0, cut[0] + 1), ...c.slice(cut[1] + 1)];
+    const [i, j] = cut;
+    const a = d[i].seg, b = d[j].seg;
+    c = [...c.slice(0, a + 1), { ...c[a], lat: d[i].lat, lon: d[i].lon }, { ...c[b + 1], lat: d[j].lat, lon: d[j].lon }, ...c.slice(b + 1)];
   }
   return c;
 }
