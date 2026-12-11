@@ -279,14 +279,14 @@ export async function routeVia(points: LL[], ctx: RouteCtx | string, fetcher: Fe
         const leg = parseBrouter(text);
         return trimLeg(leg);
       } catch (e) {
-        if (!(e instanceof RouteError && e.code === 'busy' && attempt < 2)) throw e;
+        if (!(e instanceof RouteError && e.code === 'busy' && attempt < 4)) throw e;
       }
     } else {
       const err = explain(text);
-      // The free server sometimes stops a request when it is busy: wait and try again (twice).
-      if (!(err.code === 'busy' && attempt < 2)) throw err;
+      // The free server sometimes stops a request when it is busy: wait and try again (4 times, longer each time).
+      if (!(err.code === 'busy' && attempt < 4)) throw err;
     }
-    await pause(1500 * (attempt + 1));
+    await pause(2000 * (attempt + 1));
   }
 }
 
@@ -446,10 +446,65 @@ const CLOSE = 0.04; // within 4 % of the distance asked for is good enough
 const TRIES = 4;
 const ROAD_FACTOR = 1.3; // roads are about 30 % longer than the straight line
 
+// ---------- never the same road twice (v1.5.3, 11 Dec 2026) ----------
+// His rule: a loop is a full loop. No stem ridden out and back at the start, no going down a road and back up it.
+// reuseShare() only sees the exact same road pieces; overlapShare() also sees the other side of a dual carriageway.
+
+/** Share of the route (0..1) that runs within `near` m of a part ridden more than `gap` m earlier. */
+export function overlapShare(coords: LL[], near = 25, gap = 300): number {
+  // points every ~15 m
+  const pts: { p: LL; m: number }[] = [];
+  let m = 0;
+  for (let i = 0; i < coords.length; i++) {
+    if (i) m += dist(coords[i - 1], coords[i]);
+    if (!pts.length || m - pts[pts.length - 1].m >= 15) pts.push({ p: coords[i], m });
+  }
+  if (pts.length < 3) return 0;
+  const cell = 0.0004; // about 40 m
+  const grid = new Map<string, number[]>();
+  const keyOf = (p: LL, dx = 0, dy = 0) => `${Math.floor(p.lat / cell) + dy},${Math.floor(p.lon / cell) + dx}`;
+  let over = 0;
+  let j = 0; // points added to the grid so far (only those more than `gap` behind)
+  for (let i = 0; i < pts.length; i++) {
+    while (j < i && pts[i].m - pts[j].m > gap) {
+      const k = keyOf(pts[j].p);
+      (grid.get(k) ?? grid.set(k, []).get(k)!).push(j);
+      j++;
+    }
+    let hit = false;
+    for (let dy = -1; dy <= 1 && !hit; dy++) for (let dx = -1; dx <= 1 && !hit; dx++) {
+      for (const q of grid.get(keyOf(pts[i].p, dx, dy)) ?? []) if (dist(pts[q].p, pts[i].p) <= near) { hit = true; break; }
+    }
+    if (hit && i) over += pts[i].m - pts[i - 1].m;
+  }
+  return Math.min(1, (2 * over) / Math.max(1, pts[pts.length - 1].m));
+}
+
+/** Weighted no-go circles along a road already ridden, so the next part of the route takes other roads. */
+export function trail(coords: LL[], skipStartM: number, skipEndM: number, maxN = 60, r = 35, weight = 12): Avoid[] {
+  const x = cumulative(coords);
+  const total = x[x.length - 1] ?? 0;
+  const span = total - skipStartM - skipEndM;
+  if (span <= 0) return [];
+  const step = Math.max(200, span / maxN);
+  const out: Avoid[] = [];
+  let i = 0;
+  for (let m = skipStartM; m <= total - skipEndM; m += step) {
+    while (i < x.length - 1 && x[i] < m) i++;
+    out.push({ lat: coords[i].lat, lon: coords[i].lon, r, weight });
+  }
+  return out;
+}
+
 function finish(req: PlanRequest, legs: Leg[], end: LL, b: number, mirror: boolean, hot: Avoid[] = []): Plan {
   let coords = legs.flatMap((l, i) => (i ? l.coords.slice(1) : l.coords));
   let ways = legs.flatMap((l) => l.ways);
   let distanceM = legs.reduce((s, l) => s + l.lengthM, 0);
+  if (legs.length > 1) {
+    // a down-and-back stub where two parts meet (at a turn point) is cut out
+    const cut = trimSpurs(coords);
+    if (cut.length < coords.length) { distanceM = Math.max(0, distanceM - (pathLength(coords) - pathLength(cut))); coords = cut; }
+  }
   if (mirror) {
     coords = [...coords, ...coords.slice(0, -1).reverse()];
     ways = [...ways, ...ways];
@@ -463,7 +518,7 @@ function finish(req: PlanRequest, legs: Leg[], end: LL, b: number, mirror: boole
   return {
     sport: req.sport, kind: req.kind, style: req.style, target: req.targetM, start: req.start, end,
     coords, distanceM, ascentM: ascent(coords), ways, check: legalCheck(ways, req.sport), bearing: b,
-    hotspots, avoidM, rush: !!req.rush, reuse: reuseShare(coords), turns: countTurns(coords),
+    hotspots, avoidM, rush: !!req.rush, reuse: mirror ? reuseShare(coords) : Math.max(reuseShare(coords), overlapShare(coords)), turns: countTurns(coords),
   };
 }
 
@@ -500,6 +555,22 @@ export async function routeBetween(sport: PlanSport, a: LL, b: LL, fetcher: Fetc
   return (await via([a, b], cx, req, fetcher)).coords;
 }
 
+/** A route through `points`, one part at a time: each part keeps off the roads of the parts before it. */
+async function legsAvoiding(points: LL[], cx: { ctx: RouteCtx }, req: PlanRequest, fetcher: Fetcher, closed: boolean): Promise<Leg[]> {
+  const legs: Leg[] = [];
+  for (let i = 0; i + 1 < points.length; i++) {
+    const last = closed && i + 2 === points.length; // the part back to the start
+    const extra = legs.flatMap((l, k) => trail(l.coords, k === 0 && last ? 150 : (k === 0 ? 0 : 150), k === legs.length - 1 ? 150 : 0));
+    // the start of the first part stays open (the route starts there); circles never touch the start or turn points
+    const pts = [points[i], points[i + 1]];
+    const safe = extra.filter((c) => pts.every((q) => dist(q, c) > c.r + 60));
+    const sub = { ctx: { ...cx.ctx, avoid: [...(cx.ctx.avoid ?? []), ...safe] } };
+    legs.push(await via(pts, sub, req, fetcher));
+    cx.ctx = { ...sub.ctx, avoid: cx.ctx.avoid }; // keep a re-uploaded profile, not the extra circles
+  }
+  return legs;
+}
+
 const off = (p: Plan) => Math.abs(p.distanceM - p.target) / p.target;
 /** Turns per km, weighted so that 1 extra turn per km counts like being 4 % off the distance. */
 export const TURN_WEIGHT = 0.04;
@@ -523,7 +594,7 @@ export async function makePlan(req: PlanRequest, fetcher: Fetcher, onTry?: (n: n
     if (direct.distanceM >= T * (1 - CLOSE)) return direct;
     let side = req.side ?? 1;
     let flipped = false;
-    const scoreAB = (p: Plan) => off(p) + 2 * exposure(p) + turniness(p);
+    const scoreAB = (p: Plan) => off(p) + 2 * exposure(p) + turniness(p) + 3 * Math.max(0, p.reuse - 0.01);
     let f = direct.distanceM / Math.max(D, 1); // how much longer roads are than the straight line here
     let best = direct;
     for (let i = 0; i < TRIES; i++) {
@@ -532,8 +603,12 @@ export async function makePlan(req: PlanRequest, fetcher: Fetcher, onTry?: (n: n
       const W = clearOf(detourPoint(A, B, h, side), cx.ctx.avoid ?? []);
       onTry?.(++n);
       let p: Plan;
-      try { p = finish(req, [await via([A, W, B], cx, req, fetcher)], B, bearing(A, B), false, cx.hot); }
-      catch (e) { if (e instanceof RouteError && e.code === 'noroad') { f *= 1.15; continue; } throw e; }
+      try { p = finish(req, await legsAvoiding([A, W, B], cx, req, fetcher, false), B, bearing(A, B), false, cx.hot); }
+      catch (e) {
+        if (e instanceof RouteError && e.code === 'noroad') { f *= 1.15; continue; }
+        if (e instanceof RouteError && (e.code === 'busy' || e.code === 'network')) break; // keep the best so far
+        throw e;
+      }
       if (best === direct || scoreAB(p) < scoreAB(best)) best = p;
       // Through a crime hotspot: try the detour on the other side once.
       if (exposure(p) > 0.05 && !flipped) { flipped = true; side = side === 1 ? -1 : 1; continue; }
@@ -554,7 +629,8 @@ export async function makePlan(req: PlanRequest, fetcher: Fetcher, onTry?: (n: n
   const loop = req.kind === 'loop';
   const cx = await context(req, fetcher, req.start, T / 2 + 3000);
   // A loop that rides the same road out and back is not a loop: such tries count as worse.
-  const score = (p: Plan) => off(p) + (loop ? Math.max(0, p.reuse - 0.1) : 0) + 2 * exposure(p) + turniness(p);
+  // The same road twice counts very badly on a loop (his rule: a full loop, nothing ridden there and back).
+  const score = (p: Plan) => off(p) + (loop ? 3 * Math.max(0, p.reuse - 0.01) : 0) + 2 * exposure(p) + turniness(p);
   const no = cx.ctx.avoid ?? [];
   let best: Plan | null = null;
   let n = 0;
@@ -570,12 +646,14 @@ export async function makePlan(req: PlanRequest, fetcher: Fetcher, onTry?: (n: n
     onTry?.(++n);
     let p: Plan;
     try {
-      const leg = await via(pts, cx, req, fetcher);
-      p = finish(req, [leg], loop ? req.start : pts[1], b, !loop, cx.hot);
+      const legs = loop ? await legsAvoiding(pts, cx, req, fetcher, true) : [await via(pts, cx, req, fetcher)];
+      p = finish(req, legs, loop ? req.start : pts[1], b, !loop, cx.hot);
       if (!loop) p.end = req.start;
     } catch (e) {
       // A turn point in the sea or on a mountain: try another direction.
       if (e instanceof RouteError && e.code === 'noroad') { turn += 70; continue; }
+      // The server stopped answering half way through the search: keep the best route found so far.
+      if (best && e instanceof RouteError && (e.code === 'busy' || e.code === 'network')) break;
       throw e;
     }
     if (!best || score(p) < score(best)) best = p;
@@ -588,7 +666,7 @@ export async function makePlan(req: PlanRequest, fetcher: Fetcher, onTry?: (n: n
     }
     const rescale = () => { size *= Math.max(0.5, Math.min(1.8, T / p.distanceM)); };
     // mostly there-and-back: try another direction (and fix the size on the way, so the distance still comes right)
-    if (loop && p.reuse > 0.25) { turn += 50; rescale(); continue; }
+    if (loop && p.reuse > 0.04 && n < 8) { turn += 50; rescale(); continue; }
     if (exposure(p) > 0.05 && n < 6) { turn += 60; rescale(); continue; } // through a crime hotspot: try another direction
     if (off(p) <= CLOSE) {
       if (n >= 7) break; // already many tries: good enough

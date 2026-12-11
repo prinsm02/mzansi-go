@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
   ascent, bearing, clearOf, dist, hotspotsNear, insideCircles, isRushHour, legalCheck, loopWaypoints, makePlan, move, parseBrouter, profileFor, profileParams,
   resetRideProfile, reuseShare, rideProfileId, routeGpx, routeUrl, trimSpurs, type Fetcher, type LL, type Way,
-  setRouteServer, routeServer, triangleWaypoints, TRIANGLE_PERIM, TURN_COST, BROUTER,
+  setRouteServer, routeServer, triangleWaypoints, TRIANGLE_PERIM, TURN_COST, BROUTER, overlapShare, trail,
 } from './planner.ts';
 import { HOTSPOTS } from '../data/hotspots.ts';
 
@@ -199,7 +199,7 @@ test('a loop in central Joburg keeps hotspots as no-go circles and reports what 
   assert.match(last, /profile=fastbike-lowtraffic/); // upload failed: stock profile
   assert.ok(Array.isArray(p.hotspots));
   const none = await makePlan({ sport: 'bike', kind: 'loop', style: 'quiet', targetM: 15000, start: { lat: -26.2041, lon: 28.0473 }, bearing: 0, hotspots: false }, f);
-  assert.doesNotMatch(last, /nogos=/);
+  assert.doesNotMatch(last, /,2000,4|,1500,2/); // no hotspot circles (circles on roads already ridden are fine)
   assert.equal(none.hotspots.length, 0);
   resetRideProfile();
 });
@@ -248,4 +248,20 @@ test('own server down: the plan is made on the public server', async () => {
   assert.ok(p.distanceM > 0);
   assert.ok(seen.some((u) => u.startsWith(BROUTER)));
   setRouteServer(null);
+});
+
+test('the same road twice is seen, also on the other side of a dual carriageway', () => {
+  const out = Array.from({ length: 100 }, (_, i) => ({ lat: -26 + 0.0001 * i, lon: 28 }));
+  const back = out.slice().reverse().map((p) => ({ lat: p.lat, lon: p.lon + 0.0002 })); // 20 m to the side
+  assert.ok(overlapShare([...out, ...back]) > 0.8);
+  // a real loop (square) has no overlap
+  const sq = [
+    ...Array.from({ length: 50 }, (_, i) => ({ lat: -26 + 0.0002 * i, lon: 28 })),
+    ...Array.from({ length: 50 }, (_, i) => ({ lat: -25.99, lon: 28 + 0.0002 * i })),
+    ...Array.from({ length: 50 }, (_, i) => ({ lat: -25.99 - 0.0002 * i, lon: 28.01 })),
+    ...Array.from({ length: 51 }, (_, i) => ({ lat: -26, lon: 28.01 - 0.0002 * i })),
+  ];
+  assert.ok(overlapShare(sq) < 0.03, String(overlapShare(sq)));
+  const c = trail(out, 100, 100);
+  assert.ok(c.length > 3 && c.every((k) => k.weight === 12));
 });

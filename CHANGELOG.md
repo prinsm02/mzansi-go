@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.3
+
+- **Loops are full loops: never the same road twice.** A loop is now built in three parts, and each part pays a lot to use any road the parts before it used (also the other side of a dual carriageway), so there is no stem ridden out and back at the start and finish, and no going down a road and back up it. Any down-and-back left where two parts meet is cut out, and a loop that still repeats more than 4 % of its road is thrown away and tried in another direction. Measured on an 80 km loop from Linden: 9.4 km of repeated road before, none now (only a few crossings of its own path). A to B detours work the same way.
+- Busy route server: the app waits longer and tries up to 4 more times, and keeps the best route found so far if the server stops answering half way.
+- Opening screen: the developer credit comes from a private build setting, never from the public code.
+
 ## 1.5.1
 
 - **Battery saver** (on by default, Settings > Live screen > Battery saver), for rides and runs with the app open on screen:
