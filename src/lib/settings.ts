@@ -34,6 +34,10 @@ export interface Settings {
   home: { lat: number; lon: number } | null; // route planner start point; only on this phone, never uploaded
   avoidSpots: { lat: number; lon: number; r: number }[]; // places the route planner never uses; only on this phone
   avoidHotspots: boolean; // route planner keeps away from SAPS street-crime hotspots
+  routeVoice: boolean; // following a route: "In 300 metres, turn left", off-route and back-on-route alerts (v1.5.0)
+  routeBuzz: boolean; // following a route: buzzes for turns (2 = left, 3 = right) and off route (v1.5.0)
+  routeServer: string; // own route server (https, ends in /brouter); empty = the app's default; public brouter.de is the fallback
+  lockScreen: boolean; // live numbers on the lock screen while recording (v1.5.0)
 }
 
 export const DEFAULTS: Settings = {
@@ -60,6 +64,10 @@ export const DEFAULTS: Settings = {
   home: null,
   avoidSpots: [],
   avoidHotspots: true,
+  routeVoice: true,
+  routeBuzz: true,
+  routeServer: '',
+  lockScreen: true,
 };
 
 // Storage keys keep their first-version names on purpose: renaming them would wipe the

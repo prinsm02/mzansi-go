@@ -11,10 +11,17 @@
 // cuts the down-a-road-and-back-again stubs at turn points, and trimSpurs() removes any that are left.
 // Street-crime hotspots (SAPS figures, data/hotspots.ts) and the rider's own avoid spots are sent as no-go circles.
 //
+// v1.5.0 (11 Dec 2026): few turns. Rides AND runs use our own profiles with a high turn cost (and, for rides, a cost
+// for moving onto another kind of road); loops go through 2 turn points (a long triangle) instead of 3; every try is
+// scored on its turns per km (cues.ts) and a couple of extra directions are tried to find the straightest route.
+// The route server can be our own (setRouteServer); the public brouter.de server is the fallback.
+//
 // Pure TypeScript (no React Native imports), so it runs in node tests too. Network calls go through
 // the `fetcher` you pass in.
 import { HOTSPOTS, type Hotspot } from '../data/hotspots.ts';
 import { RIDE_PROFILE } from './rideProfile.ts';
+import { RUN_PROFILE } from './runProfile.ts';
+import { countTurns } from './cues.ts';
 
 export type PlanSport = 'bike' | 'run';
 export type PlanKind = 'loop' | 'outback' | 'ab';
@@ -58,6 +65,7 @@ export interface Plan {
   avoidM: number; // metres inside your own avoid spots (should be 0)
   rush: boolean; // planned for weekday rush hour: busy roads avoided harder
   reuse: number; // share of the route ridden twice on the same road (0..1); an out-and-back is about 1 by design
+  turns: number; // real turns (slight bends not counted); fewer is better
 }
 
 export interface FetchInit { method?: string; body?: string; headers?: Record<string, string> }
@@ -98,7 +106,14 @@ export function bearing(a: LL, b: LL): number {
   return (deg(Math.atan2(y, x)) + 360) % 360;
 }
 
-/** Loop: a circle of radius r that passes through the start, its centre in direction `b`. 3 turn points. */
+/** Loop (v1.5.0): a long thin triangle, start at the tip, 2 turn points `L` metres away either side of direction `b`. */
+export const TRIANGLE_HALF = 25; // degrees either side of the direction
+export const TRIANGLE_PERIM = 2 * (1 + Math.sin((TRIANGLE_HALF * Math.PI) / 180)); // perimeter / L
+export function triangleWaypoints(start: LL, b: number, L: number): LL[] {
+  return [move(start, b - TRIANGLE_HALF, L), move(start, b + TRIANGLE_HALF, L)];
+}
+
+/** Loop (until v1.4.0): a circle of radius r that passes through the start, its centre in direction `b`. 3 turn points. */
 export function loopWaypoints(start: LL, b: number, r: number): LL[] {
   const c = move(start, b, r);
   const back = (b + 180) % 360; // direction from the centre to the start
@@ -126,6 +141,21 @@ export function ascent(pts: RoutePt[]): number {
 
 // ---------- BRouter ----------
 export const BROUTER = 'https://brouter.de/brouter';
+// Route servers in the order they are tried: our own first (when set), then the public one.
+let servers: string[] = [BROUTER];
+let cur = 0;
+export function setRouteServer(url: string | null | undefined) {
+  const own = (url || '').trim().replace(/\/+$/, '');
+  servers = own && /^https:\/\//.test(own) && own !== BROUTER ? [own, BROUTER] : [BROUTER];
+  cur = 0;
+}
+export const routeServer = () => servers[Math.min(cur, servers.length - 1)];
+/** Moves to the next server after a network or busy error; false when there is none left. */
+function nextServer(): boolean {
+  if (cur >= servers.length - 1) return false;
+  cur++;
+  return true;
+}
 
 /** BRouter profile per sport and road choice. All of them stay off freeways and no-bike / no-walking roads. */
 export function profileFor(sport: PlanSport, style: RoadStyle): string {
@@ -141,48 +171,64 @@ export function isRushHour(d: Date): boolean {
   return (m >= 360 && m < 540) || (m >= 930 && m < 1110);
 }
 
-/** Profile settings sent with every request. `custom` = our own ride profile is in use (it knows busy_extra). */
+// Few turns (v1.5.0), tuned live 11 Dec 2026. In SA cities the quiet roads are the side-street grid, so there is a
+// real trade-off: 'quiet' keeps quiet roads first and cuts turns where it can (Melville to Bryanston 21 -> 12 turns),
+// 'fast' ("Straight & fast" in the app) takes the long straight roads even when they are busier (21 -> 4 turns).
+// Stock profiles: turn cost 90 (bike), 0 (run).
+export const TURN_COST = { quiet: 800, fast: 1500, run: 1200 };
+export const ROAD_CHANGE_COST = { quiet: 200, fast: 300 };
+
+/** Profile settings sent with every request. `custom` = our own ride / run profile is in use (it knows the extra settings). */
 export function profileParams(sport: PlanSport, style: RoadStyle, rush: boolean, custom: boolean): Record<string, number> {
   const p: Record<string, number> = { correctMisplacedViaPoints: 1, correctMisplacedViaPointsDistance: 2500 };
+  const quiet = style === 'quiet';
   if (sport === 'bike') {
-    const quiet = style === 'quiet';
-    p.consider_traffic = quiet ? (rush ? 2.5 : 1) : (rush ? 1 : 0.3);
-    if (custom) p.busy_extra = quiet ? (rush ? 1.8 : 1) : (rush ? 0.6 : 0);
+    // Quiet roads are pushed harder than in v1.3.0, so the higher turn cost cannot pull the route onto busy roads.
+    p.consider_traffic = custom ? (quiet ? (rush ? 3 : 2) : (rush ? 1 : 0.3)) : (quiet ? (rush ? 2.5 : 1) : (rush ? 1 : 0.3));
+    if (custom) p.busy_extra = quiet ? (rush ? 4 : 2.5) : (rush ? 0.6 : 0);
+  }
+  if (custom) {
+    p.turn_cost = sport === 'run' ? TURN_COST.run : TURN_COST[style];
+    if (sport === 'bike') p.road_change_cost = ROAD_CHANGE_COST[style];
   }
   return p;
 }
 
 export interface RouteCtx { profile: string; params?: Record<string, number>; avoid?: Avoid[] }
 
-export function routeUrl(points: LL[], profile: string, params: Record<string, number> = {}, avoid: Avoid[] = []): string {
+export function routeUrl(points: LL[], profile: string, params: Record<string, number> = {}, avoid: Avoid[] = [], base = routeServer()): string {
   const lonlats = points.map((p) => `${p.lon.toFixed(6)},${p.lat.toFixed(6)}`).join('%7C');
   const extra = Object.entries(params).map(([k, v]) => `&profile:${k}=${v}`).join('');
   const nogos = avoid.length
     ? `&nogos=${avoid.map((a) => [a.lon.toFixed(5), a.lat.toFixed(5), Math.round(a.r), ...(a.weight != null ? [a.weight] : [])].join(',')).join('%7C')}`
     : '';
-  return `${BROUTER}?lonlats=${lonlats}&profile=${encodeURIComponent(profile)}${extra}${nogos}&alternativeidx=0&format=geojson`;
+  return `${base}?lonlats=${lonlats}&profile=${encodeURIComponent(profile)}${extra}${nogos}&alternativeidx=0&format=geojson`;
 }
 
-// ---------- our own ride profile on the server ----------
-let custom: { id: string; at: number } | null = null;
-let customFailedAt = 0;
-export function resetRideProfile() { custom = null; customFailedAt = 0; }
+// ---------- our own ride and run profiles on the server ----------
+const custom = new Map<string, { id: string; at: number }>(); // key: server|sport
+const customFailedAt = new Map<string, number>();
+export function resetRideProfile() { custom.clear(); customFailedAt.clear(); }
 
-/** Uploads RIDE_PROFILE once (the server keeps it for a while) and returns its id, or null (then stock profiles are used). */
-export async function rideProfileId(fetcher: Fetcher, now = Date.now()): Promise<string | null> {
-  if (custom && now - custom.at < 20 * 60000) return custom.id;
-  if (now - customFailedAt < 2 * 60000) return null;
+/** Uploads our profile for this sport once (the server keeps it for a while) and returns its id, or null (then stock profiles are used). */
+export async function profileId(sport: PlanSport, fetcher: Fetcher, now = Date.now()): Promise<string | null> {
+  const key = `${routeServer()}|${sport}`;
+  const have = custom.get(key);
+  if (have && now - have.at < 20 * 60000) return have.id;
+  if (now - (customFailedAt.get(key) ?? -1e12) < 2 * 60000) return null;
   try {
-    const res = await fetcher(`${BROUTER}/profile`, { method: 'POST', body: RIDE_PROFILE, headers: { 'Content-Type': 'text/plain' } });
+    const body = sport === 'bike' ? RIDE_PROFILE : RUN_PROFILE;
+    const res = await fetcher(`${routeServer()}/profile`, { method: 'POST', body, headers: { 'Content-Type': 'text/plain' } });
     const j = JSON.parse(await res.text());
     if (res.ok && typeof j?.profileid === 'string' && /^custom_\w+$/.test(j.profileid) && !j.error) {
-      custom = { id: j.profileid, at: now };
-      return custom.id;
+      custom.set(key, { id: j.profileid, at: now });
+      return j.profileid;
     }
   } catch { /* falls back to the stock profile */ }
-  customFailedAt = now;
+  customFailedAt.set(key, now);
   return null;
 }
+export const rideProfileId = (fetcher: Fetcher, now = Date.now()) => profileId('bike', fetcher, now);
 
 /** Reads BRouter's GeoJSON: the line, its length and the road tags of every piece. */
 export function parseBrouter(text: string): Leg {
@@ -417,13 +463,13 @@ function finish(req: PlanRequest, legs: Leg[], end: LL, b: number, mirror: boole
   return {
     sport: req.sport, kind: req.kind, style: req.style, target: req.targetM, start: req.start, end,
     coords, distanceM, ascentM: ascent(coords), ways, check: legalCheck(ways, req.sport), bearing: b,
-    hotspots, avoidM, rush: !!req.rush, reuse: reuseShare(coords),
+    hotspots, avoidM, rush: !!req.rush, reuse: reuseShare(coords), turns: countTurns(coords),
   };
 }
 
 /** Profile, settings and no-go circles for one planning run. */
 async function context(req: PlanRequest, fetcher: Fetcher, center: LL, reachM: number): Promise<{ ctx: RouteCtx; hot: Avoid[] }> {
-  const id = req.sport === 'bike' ? await rideProfileId(fetcher) : null;
+  const id = await profileId(req.sport, fetcher);
   const profile = id ?? profileFor(req.sport, req.style);
   const hot = req.hotspots === false ? [] : hotspotsNear(center, reachM);
   const own = (req.avoid ?? []).map(({ weight, ...a }) => a); // own spots: hard no-go
@@ -431,23 +477,39 @@ async function context(req: PlanRequest, fetcher: Fetcher, center: LL, reachM: n
 }
 
 /** routeVia, but if our uploaded profile has gone from the server, upload it again once. */
-async function via(points: LL[], cx: { ctx: RouteCtx }, req: PlanRequest, fetcher: Fetcher): Promise<Leg> {
+async function via(points: LL[], cx: { ctx: RouteCtx }, req: PlanRequest, fetcher: Fetcher, depth = 0): Promise<Leg> {
   try { return await routeVia(points, cx.ctx, fetcher); }
   catch (e) {
-    if (!(e instanceof RouteError && e.code === 'profile' && cx.ctx.profile.startsWith('custom_'))) throw e;
-    resetRideProfile();
-    const id = await rideProfileId(fetcher);
+    if (!(e instanceof RouteError)) throw e;
+    const lost = e.code === 'profile' && cx.ctx.profile.startsWith('custom_');
+    // Our own server down or busy: carry on with the public one.
+    const down = (e.code === 'network' || e.code === 'busy') && nextServer();
+    if ((!lost && !down) || depth >= 2) throw e;
+    if (lost) resetRideProfile();
+    const id = await profileId(req.sport, fetcher);
     cx.ctx = { ...cx.ctx, profile: id ?? profileFor(req.sport, req.style), params: profileParams(req.sport, req.style, !!req.rush, !!id) };
-    return routeVia(points, cx.ctx, fetcher);
+    return via(points, cx, req, fetcher, depth + 1);
   }
 }
 
+/** A plain road path from a to b (the live guide's way back to the route), same rules as planned routes. */
+export async function routeBetween(sport: PlanSport, a: LL, b: LL, fetcher: Fetcher, avoid: Avoid[] = []): Promise<RoutePt[]> {
+  cur = 0;
+  const req: PlanRequest = { sport, kind: 'ab', style: 'quiet', targetM: dist(a, b), start: a, end: b, avoid };
+  const cx = await context(req, fetcher, a, dist(a, b) + 2000);
+  return (await via([a, b], cx, req, fetcher)).coords;
+}
+
 const off = (p: Plan) => Math.abs(p.distanceM - p.target) / p.target;
+/** Turns per km, weighted so that 1 extra turn per km counts like being 4 % off the distance. */
+export const TURN_WEIGHT = 0.04;
+export const turniness = (p: Plan) => TURN_WEIGHT * (p.turns / Math.max(0.5, p.distanceM / 1000));
 
 export async function makePlan(req: PlanRequest, fetcher: Fetcher, onTry?: (n: number) => void): Promise<Plan> {
   const T = req.targetM;
   if (!(T >= 500)) throw new RouteError('toolong', 'Pick a distance of at least 0.5 km.');
   if (T > 300000) throw new RouteError('toolong', 'Pick 300 km or less.');
+  cur = 0; // try our own route server first again
 
   if (req.kind === 'ab') {
     if (!req.end) throw new RouteError('noroad', 'Choose where the route ends.');
@@ -461,7 +523,7 @@ export async function makePlan(req: PlanRequest, fetcher: Fetcher, onTry?: (n: n
     if (direct.distanceM >= T * (1 - CLOSE)) return direct;
     let side = req.side ?? 1;
     let flipped = false;
-    const scoreAB = (p: Plan) => off(p) + 2 * exposure(p);
+    const scoreAB = (p: Plan) => off(p) + 2 * exposure(p) + turniness(p);
     let f = direct.distanceM / Math.max(D, 1); // how much longer roads are than the straight line here
     let best = direct;
     for (let i = 0; i < TRIES; i++) {
@@ -475,27 +537,35 @@ export async function makePlan(req: PlanRequest, fetcher: Fetcher, onTry?: (n: n
       if (best === direct || scoreAB(p) < scoreAB(best)) best = p;
       // Through a crime hotspot: try the detour on the other side once.
       if (exposure(p) > 0.05 && !flipped) { flipped = true; side = side === 1 ? -1 : 1; continue; }
-      if (off(p) <= CLOSE) break;
+      if (off(p) <= CLOSE) {
+        // Close enough: try the detour on the other side once, and keep whichever has fewer turns.
+        if (flipped) break;
+        flipped = true; side = side === 1 ? -1 : 1;
+        continue;
+      }
       f = p.distanceM / (2 * Math.sqrt((D / 2) ** 2 + h * h));
     }
     return best;
   }
 
-  // Loop or out-and-back: scale the shape until the road distance matches.
+  // Loop or out-and-back: scale the shape until the road distance matches, then try a couple of other
+  // directions at that size and keep the one with the fewest turns.
   const b0 = req.bearing ?? Math.floor(Math.random() * 360);
   const loop = req.kind === 'loop';
   const cx = await context(req, fetcher, req.start, T / 2 + 3000);
   // A loop that rides the same road out and back is not a loop: such tries count as worse.
-  const score = (p: Plan) => off(p) + (loop ? Math.max(0, p.reuse - 0.1) : 0) + 2 * exposure(p);
+  const score = (p: Plan) => off(p) + (loop ? Math.max(0, p.reuse - 0.1) : 0) + 2 * exposure(p) + turniness(p);
   const no = cx.ctx.avoid ?? [];
   let best: Plan | null = null;
   let n = 0;
   let turn = 0;
-  let size = loop ? T / (2 * Math.PI * ROAD_FACTOR) : T / (2 * ROAD_FACTOR);
-  for (let i = 0; i < TRIES + 3 && n < 8; i++) {
+  let size = loop ? T / (TRIANGLE_PERIM * ROAD_FACTOR) : T / (2 * ROAD_FACTOR);
+  let closeAt = -1; // try number when the distance was first right
+  const EXTRA = [35, -70]; // after that: 35 degrees one way, then 35 the other way from the first good direction
+  for (let i = 0; i < TRIES + 5 && n < 10; i++) {
     const b = (b0 + turn) % 360;
     const pts = loop
-      ? [req.start, ...loopWaypoints(req.start, b, size).map((w) => clearOf(w, no)), req.start]
+      ? [req.start, ...triangleWaypoints(req.start, b, size).map((w) => clearOf(w, no)), req.start]
       : [req.start, clearOf(move(req.start, b, size), no)];
     onTry?.(++n);
     let p: Plan;
@@ -509,10 +579,25 @@ export async function makePlan(req: PlanRequest, fetcher: Fetcher, onTry?: (n: n
       throw e;
     }
     if (!best || score(p) < score(best)) best = p;
-    if (loop && p.reuse > 0.25) { turn += 50; continue; } // mostly there-and-back: try another direction
-    if (exposure(p) > 0.05 && n < 6) { turn += 60; continue; } // through a crime hotspot: try another direction
-    if (off(p) <= CLOSE) break;
-    size *= Math.max(0.5, Math.min(1.8, T / p.distanceM));
+    if (closeAt >= 0) {
+      // Straightness tries: same size, other directions.
+      const k = n - closeAt;
+      if (k >= EXTRA.length) break;
+      turn += EXTRA[k];
+      continue;
+    }
+    const rescale = () => { size *= Math.max(0.5, Math.min(1.8, T / p.distanceM)); };
+    // mostly there-and-back: try another direction (and fix the size on the way, so the distance still comes right)
+    if (loop && p.reuse > 0.25) { turn += 50; rescale(); continue; }
+    if (exposure(p) > 0.05 && n < 6) { turn += 60; rescale(); continue; } // through a crime hotspot: try another direction
+    if (off(p) <= CLOSE) {
+      if (n >= 7) break; // already many tries: good enough
+      closeAt = n;
+      size *= T / p.distanceM; // fine-tune the size for the extra tries
+      turn += EXTRA[0];
+      continue;
+    }
+    rescale();
   }
   if (!best) throw new RouteError('noroad', 'No legal route found from here. Try another direction or a shorter distance.');
   return best;

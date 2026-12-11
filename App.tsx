@@ -3,7 +3,7 @@ import { Alert, AppState, ScrollView, View, useWindowDimensions, type ScrollView
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { C } from './src/ui/kit.tsx';
-import { loadSettings, getSettings, saveSettings } from './src/lib/settings.ts';
+import { loadSettings, getSettings, saveSettings, onSettings } from './src/lib/settings.ts';
 import { AUTO_UPLOAD_DELAY_MS, syncAll } from './src/lib/github.ts';
 import { loadHistory, refreshHistory, refreshEvents } from './src/lib/history.ts';
 import { ensurePermissions, restore, start } from './src/tracking/tracker.ts';
@@ -20,6 +20,7 @@ import Stats from './src/screens/Stats.tsx';
 import Splash from './src/screens/Splash.tsx';
 import RoutePlanner from './src/screens/RoutePlanner.tsx';
 import { loadRoutes, setActiveRoute } from './src/lib/savedRoutes.ts';
+import { setRouteServer } from './src/lib/planner.ts';
 import { photoName, profilePhotoUri } from './src/lib/photo.ts';
 import * as SplashScreen from 'expo-splash-screen';
 import type { Sport } from './src/lib/geo.ts';
@@ -63,6 +64,8 @@ export default function App() {
       const shownAt = Date.now();
       SplashScreen.hideAsync().catch(() => {}); // native splash off; our logo screen takes over
       const s = await loadSettings();
+      setRouteServer(s.routeServer);
+      onSettings((x) => setRouteServer(x.routeServer));
       // Older versions saved the photo's full path, which breaks after an update: keep only its name.
       if (s.photoUri.includes('/')) {
         const found = profilePhotoUri(s.photoUri);

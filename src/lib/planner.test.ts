@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   ascent, bearing, clearOf, dist, hotspotsNear, insideCircles, isRushHour, legalCheck, loopWaypoints, makePlan, move, parseBrouter, profileFor, profileParams,
   resetRideProfile, reuseShare, rideProfileId, routeGpx, routeUrl, trimSpurs, type Fetcher, type LL, type Way,
+  setRouteServer, routeServer, triangleWaypoints, TRIANGLE_PERIM, TURN_COST, BROUTER,
 } from './planner.ts';
 import { HOTSPOTS } from '../data/hotspots.ts';
 
@@ -209,4 +210,42 @@ test('a turn point inside a hotspot is moved out of it', () => {
   for (const k of c) assert.ok(dist(q, k) >= k.r);
   const free = { lat: -26.0, lon: 28.0 };
   assert.deepEqual(clearOf(free, c), free);
+});
+
+test('few turns: our profiles get a turn cost, straight & fast more than quiet, runs too', () => {
+  const q = profileParams('bike', 'quiet', false, true), f = profileParams('bike', 'fast', false, true), r = profileParams('run', 'quiet', false, true);
+  assert.equal(q.turn_cost, TURN_COST.quiet);
+  assert.ok(f.turn_cost > q.turn_cost && q.turn_cost > 90);
+  assert.ok(f.road_change_cost > q.road_change_cost);
+  assert.equal(r.turn_cost, TURN_COST.run);
+  assert.equal(profileParams('bike', 'quiet', false, false).turn_cost, undefined); // stock profile does not know it
+});
+
+test('loop triangle: 2 turn points, perimeter as planned', () => {
+  const w = triangleWaypoints(START, 0, 5000);
+  assert.equal(w.length, 2);
+  const per = dist(START, w[0]) + dist(w[0], w[1]) + dist(w[1], START);
+  assert.ok(Math.abs(per - TRIANGLE_PERIM * 5000) < 50);
+});
+
+test('own route server first, public server as fallback', () => {
+  setRouteServer('https://route.example.com/brouter/');
+  assert.equal(routeServer(), 'https://route.example.com/brouter');
+  assert.match(routeUrl([START, START], 'x'), /^https:\/\/route\.example\.com\/brouter\?/);
+  setRouteServer('http://insecure.example.com'); // only https is accepted
+  assert.equal(routeServer(), BROUTER);
+  setRouteServer(null);
+  assert.equal(routeServer(), BROUTER);
+});
+
+test('own server down: the plan is made on the public server', async () => {
+  resetRideProfile();
+  setRouteServer('https://down.example.com/brouter');
+  const seen: string[] = [];
+  const base = fakeBrouter();
+  const f: Fetcher = async (u, i) => { seen.push(u); if (u.startsWith('https://down.example.com')) throw new Error('offline'); return base(u, i); };
+  const p = await makePlan({ sport: 'bike', kind: 'outback', style: 'quiet', targetM: 10000, start: START, bearing: 0 }, f);
+  assert.ok(p.distanceM > 0);
+  assert.ok(seen.some((u) => u.startsWith(BROUTER)));
+  setRouteServer(null);
 });

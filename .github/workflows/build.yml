@@ -30,7 +30,7 @@ jobs:
         run: npm ci
 
       - name: Unit tests (GPS maths, GPX, CSV, route planner)
-        run: node --experimental-strip-types --test src/lib/geo.test.ts src/lib/route.test.ts src/lib/acwr.test.ts src/lib/planner.test.ts
+        run: node --experimental-strip-types --test src/lib/geo.test.ts src/lib/route.test.ts src/lib/acwr.test.ts src/lib/planner.test.ts src/lib/cues.test.ts src/lib/guide.test.ts src/lib/climbs.test.ts
 
       - name: Generate the native iOS project
         run: npx expo prebuild --platform ios --clean --no-install
@@ -83,7 +83,7 @@ jobs:
         run: npm ci
 
       - name: Unit tests
-        run: node --experimental-strip-types --test src/lib/geo.test.ts src/lib/route.test.ts src/lib/acwr.test.ts src/lib/planner.test.ts
+        run: node --experimental-strip-types --test src/lib/geo.test.ts src/lib/route.test.ts src/lib/acwr.test.ts src/lib/planner.test.ts src/lib/cues.test.ts src/lib/guide.test.ts src/lib/climbs.test.ts
 
       - name: Google Maps key (only if the secret exists)
         env:

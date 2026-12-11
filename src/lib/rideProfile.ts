@@ -3,11 +3,13 @@
 // 1. busy roads: extra cost on primary / secondary roads (busy_extra) on top of BRouter's traffic estimate
 //    (consider_traffic); the planner raises both in weekday rush hours,
 // 2. roadworthy: gravel, dirt and tracks cost 30x (unpaved_cost), roads tagged bad smoothness +15 (rough_extra),
-// 3. no dead-end detours: correctMisplacedViaPoints cuts the out-and-back stubs to turn points (up to 2.5 km).
+// 3. no dead-end detours: correctMisplacedViaPoints cuts the out-and-back stubs to turn points (up to 2.5 km),
+// 4. few turns (v1.5.0, 11 Dec 2026): turn_cost and road_change_cost, raised by the planner, keep routes on long straight roads.
 // The app uploads this text once per session (POST /brouter/profile) and then routes with the id it gets back.
 export const RIDE_PROFILE = `#
-# Mzansi Go ride profile (v1.3.0): fastbike-lowtraffic (BRouter, MIT) with South African road sense:
-# busy roads avoided harder (more in rush hour), gravel / dirt / broken roads avoided, no dead-end detours at turn points.
+# Mzansi Go ride profile (v1.5.0): fastbike-lowtraffic (BRouter, MIT) with South African road sense:
+# busy roads avoided harder (more in rush hour), gravel / dirt / broken roads avoided, no dead-end detours at turn points,
+# and (v1.5.0) few turns: every turn and every change to another kind of road costs extra, so routes stay on long straight roads.
 #
 # A fastbike could be a racing bike or a speed pedelec.
 # But also at night or in rainy weather you might want
@@ -75,6 +77,8 @@ assign processUnusedTags            = false # %processUnusedTags% | Set to true 
 assign busy_extra    = 0.6   # %busy_extra% | extra cost on primary / secondary roads | number
 assign unpaved_cost  = 30    # %unpaved_cost% | cost factor for gravel / dirt roads | number
 assign rough_extra   = 15    # %rough_extra% | extra cost on roads tagged bad / very bad smoothness | number
+assign turn_cost     = 90    # %turn_cost% | cost of a 90 degree turn (stock 90; the app sends more for straighter routes) | number
+assign road_change_cost = 0  # %road_change_cost% | extra cost each time the route moves onto another kind of road | number
 
 
 ---context:way   # following code refers to way-tags
@@ -91,12 +95,21 @@ assign isrough smoothness=bad|very_bad|horrible|very_horrible|impassable
 assign isunpaved not or ispaved or ( and surface= smoothness= ) or surface=fine_gravel or surface=cobblestone smoothness=intermediate
 
 assign turncost = if junction=roundabout then 0
-                  else 90
+                  else turn_cost
+# A new kind of road (e.g. tertiary to residential) adds road_change_cost, so the route keeps to one road.
 assign initialclassifier =
      if route=ferry then 1
-     else 0
+     else if highway=primary|primary_link then 2
+     else if highway=secondary|secondary_link then 3
+     else if highway=tertiary|tertiary_link then 4
+     else if highway=residential|living_street then 5
+     else if highway=unclassified then 6
+     else if highway=service then 7
+     else if highway=cycleway then 8
+     else if highway=track|path|footway|bridleway then 9
+     else 10
 
-assign initialcost switch route=ferry 10000 0
+assign initialcost switch route=ferry 10000 road_change_cost
 
 #
 # implicit access here just from the motorroad tag

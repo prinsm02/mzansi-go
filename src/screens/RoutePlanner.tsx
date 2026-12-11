@@ -20,6 +20,8 @@ import {
   type FetchInit, type HotspotHit, type LegalCheck, type LL, type Plan, type PlanKind, type PlanSport, type RoadStyle, type RoutePt,
 } from '../lib/planner.ts';
 import { HOTSPOTS, HOTSPOT_SOURCE } from '../data/hotspots.ts';
+import { findClimbs } from '../lib/climbs.ts';
+import { countTurns } from '../lib/cues.ts';
 import { deleteRoute, getRoutes, KIND_LABEL, loadRoutes, saveRoute, setActiveRoute, type SavedRoute } from '../lib/savedRoutes.ts';
 
 type Dir = 'any' | 'N' | 'E' | 'S' | 'W';
@@ -47,10 +49,10 @@ const fetcher = async (url: string, init?: FetchInit) => {
 const toLL = (p: { latitude: number; longitude: number }): LL => ({ lat: p.latitude, lon: p.longitude });
 const toMap = (p: LL) => ({ latitude: p.lat, longitude: p.lon });
 
-/** Small elevation line: grey fill, coral line. */
+/** Elevation chart (v1.5.0): height along the route, the climbs shaded, the biggest one named, km marks under it. */
 function Elevation({ coords }: { coords: RoutePt[] }) {
   const [w, setW] = useState(0);
-  const H = 54;
+  const H = 120, B = 16; // chart height, room for the km marks
   const d = useMemo(() => {
     const pts = coords.filter((p) => p.ele != null);
     if (pts.length < 2 || !w) return null;
@@ -58,19 +60,45 @@ function Elevation({ coords }: { coords: RoutePt[] }) {
     const total = x[x.length - 1] || 1;
     const es = pts.map((p) => p.ele as number);
     const lo = Math.min(...es), hi = Math.max(...es);
-    const span = Math.max(20, hi - lo);
-    const line = pts.map((p, i) => `${i ? 'L' : 'M'}${((x[i] / total) * w).toFixed(1)},${(H - 4 - (((p.ele as number) - lo) / span) * (H - 8)).toFixed(1)}`).join(' ');
-    return { line, fill: `${line} L${w},${H} L0,${H} Z`, lo, hi };
+    const span = Math.max(30, hi - lo);
+    const X = (m: number) => (m / total) * w;
+    const Y = (e: number) => H - B - 4 - ((e - lo) / span) * (H - B - 16);
+    const line = pts.map((p, i) => `${i ? 'L' : 'M'}${X(x[i]).toFixed(1)},${Y(p.ele as number).toFixed(1)}`).join(' ');
+    const climbs = findClimbs(coords);
+    const shade = climbs.map((c) => {
+      const seg = pts.map((p, i) => ({ m: x[i], e: p.ele as number })).filter((q) => q.m >= c.fromM && q.m <= c.toM);
+      if (seg.length < 2) return null;
+      return `M${X(seg[0].m).toFixed(1)},${H - B} ` + seg.map((q) => `L${X(q.m).toFixed(1)},${Y(q.e).toFixed(1)}`).join(' ') + ` L${X(seg[seg.length - 1].m).toFixed(1)},${H - B} Z`;
+    }).filter(Boolean) as string[];
+    const step = total > 60000 ? 20000 : total > 25000 ? 10000 : total > 8000 ? 5000 : total > 3000 ? 1000 : 500;
+    const ticks: number[] = [];
+    for (let m = step; m < total - step * 0.3; m += step) ticks.push(m);
+    const big = climbs.slice().sort((a, b) => b.gainM - a.gainM)[0] ?? null;
+    return { line, fill: `${line} L${w},${H - B} L0,${H - B} Z`, shade, lo, hi, ticks, X, step, big, count: climbs.length };
   }, [coords, w]);
   return (
-    <View onLayout={(e) => setW(e.nativeEvent.layout.width)} style={{ height: H, marginTop: 10 }}>
-      {d ? (
-        <Svg width={w} height={H}>
-          <Path d={d.fill} fill="rgba(255,107,107,0.12)" />
-          <Path d={d.line} stroke={C.coral} strokeWidth={2} fill="none" />
-        </Svg>
-      ) : null}
-      {d ? <Text style={[T.small, { position: 'absolute', right: 0, top: 0, fontSize: 10 }]}>{Math.round(d.lo)} to {Math.round(d.hi)} m</Text> : null}
+    <View style={{ marginTop: 12 }}>
+      <View onLayout={(e) => setW(e.nativeEvent.layout.width)} style={{ height: H }}>
+        {d ? (
+          <Svg width={w} height={H}>
+            <Path d={d.fill} fill="rgba(255,107,107,0.08)" />
+            {d.shade.map((p, i) => <Path key={i} d={p} fill="rgba(255,107,107,0.28)" />)}
+            <Path d={d.line} stroke={C.coral} strokeWidth={2} fill="none" />
+            <Path d={`M0,${H - B} L${w},${H - B}`} stroke={C.line} strokeWidth={1} />
+            {d.ticks.map((m) => <Path key={m} d={`M${d.X(m).toFixed(1)},${H - B} L${d.X(m).toFixed(1)},${H - B + 4}`} stroke={C.dim} strokeWidth={1} />)}
+          </Svg>
+        ) : null}
+        {d ? <Text style={[T.small, { position: 'absolute', left: 0, top: 0, fontSize: 10 }]}>{Math.round(d.hi)} m</Text> : null}
+        {d ? <Text style={[T.small, { position: 'absolute', left: 0, top: H - B - 16, fontSize: 10 }]}>{Math.round(d.lo)} m</Text> : null}
+        {d ? d.ticks.map((m) => (
+          <Text key={m} style={[T.small, { position: 'absolute', top: H - B + 3, left: Math.max(0, d.X(m) - 14), width: 28, textAlign: 'center', fontSize: 9 }]}>{m / 1000}</Text>
+        )) : null}
+      </View>
+      {d && d.big ? (
+        <Text style={[T.small, { marginTop: 4 }]}>
+          {d.count > 1 ? `${d.count} climbs. Biggest: ` : 'Climb: '}<Text style={{ color: C.text, fontWeight: '700' }}>{d.big.gainM} m</Text> over {((d.big.toM - d.big.fromM) / 1000).toFixed(1)} km at km {(d.big.fromM / 1000).toFixed(1)} · {d.big.avgPct} % average{d.big.maxPct > d.big.avgPct + 1 ? `, ${d.big.maxPct} % steepest` : ''}
+        </Text>
+      ) : d ? <Text style={[T.small, { marginTop: 4 }]}>No real climbs on this one.</Text> : null}
     </View>
   );
 }
@@ -246,6 +274,7 @@ export default function RoutePlanner({ onBack, onStart }: { onBack: () => void; 
   };
 
   const saved = getRoutes();
+  const turns = useMemo(() => (shown ? shown.plan?.turns ?? countTurns(shown.coords) : 0), [shown]);
   const busyKm = shown?.check ? shown.check.busyM / 1000 : 0;
   const privKm = shown?.check ? shown.check.privateM / 1000 : 0;
   const gravelKm = shown?.check && shown.sport === 'bike' ? shown.check.unpavedM / 1000 : 0;
@@ -302,6 +331,7 @@ export default function RoutePlanner({ onBack, onStart }: { onBack: () => void; 
             <Text style={T.label}>{shown.saved ? shown.saved.name : `${KIND_LABEL[shown.kind]} · ${shown.sport === 'bike' ? 'Ride' : 'Run'}`}</Text>
             <View style={{ flexDirection: 'row', marginTop: 4 }}>
               <Stat label="Distance" value={(shown.distanceM / 1000).toFixed(1)} unit="km" big />
+              <Stat label="Turns" value={`${turns}`} style={{ alignItems: 'center', justifyContent: 'flex-end' }} />
               <Stat label="Climb" value={`${shown.ascentM}`} unit="m" style={{ alignItems: 'flex-end', justifyContent: 'flex-end' }} />
             </View>
             {shown.plan && Math.abs(shown.distanceM - shown.plan.target) / shown.plan.target > 0.06 ? (
@@ -435,7 +465,7 @@ export default function RoutePlanner({ onBack, onStart }: { onBack: () => void; 
                 <Text style={T.label}>Roads</Text>
                 <View style={{ flexDirection: 'row', gap: 8 }}>
                   <Tag label="Quiet roads" on={style === 'quiet'} onPress={() => setStyle('quiet')} />
-                  <Tag label="Fast roads" on={style === 'fast'} onPress={() => setStyle('fast')} />
+                  <Tag label="Straight & fast" on={style === 'fast'} onPress={() => setStyle('fast')} />
                 </View>
               </View>
             ) : null}

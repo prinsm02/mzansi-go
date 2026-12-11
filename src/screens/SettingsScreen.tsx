@@ -72,6 +72,14 @@ export default function SettingsScreen({ onBack, onRerunWizard }: { onBack: () =
         <Pick label="Ride: every" options={[1, 5, 10]} value={s.voiceEveryKmBike} onPick={(v) => set({ voiceEveryKmBike: v })} fmt={(v) => `${v} km`} />
         <Pick label="Swim: every" options={[100, 250, 500]} value={s.voiceEveryMSwim} onPick={(v) => set({ voiceEveryMSwim: v })} fmt={(v) => `${v} m`} />
 
+        <Text style={[T.label, { marginTop: 24, color: C.gold }]}>Following a route</Text>
+        <Row label="Turn voice" hint={'"In 300 metres, turn left", off route, back on route'} value={s.routeVoice} onChange={(v) => set({ routeVoice: v })} />
+        <Row label="Turn buzz" hint="2 buzzes = left, 3 = right, long = off route or turn around" value={s.routeBuzz} onChange={(v) => set({ routeBuzz: v })} />
+        <Row label="Lock screen numbers" hint="Time, distance and pace on the lock screen while you record" value={s.lockScreen} onChange={(v) => set({ lockScreen: v })} />
+        <Text style={[T.small, { marginTop: 10 }]}>Route server (leave empty for the default)</Text>
+        <TextInput value={s.routeServer} onChangeText={(t) => set({ routeServer: t.trim() })} placeholder="https://…/brouter" placeholderTextColor={C.dim}
+          autoCapitalize="none" autoCorrect={false} keyboardType="url" style={input} />
+
         <Text style={[T.label, { marginTop: 24, color: C.gold }]}>Weight (kg, for calories)</Text>
         <TextInput value={weightText} keyboardType="decimal-pad" onChangeText={(t) => {
           setWeightText(t);

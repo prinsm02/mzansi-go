@@ -5,7 +5,11 @@ import * as TaskManager from 'expo-task-manager';
 import * as Speech from 'expo-speech';
 import { Pedometer } from 'expo-sensors';
 import * as Haptics from 'expo-haptics';
-import { Platform } from 'react-native';
+import { AppState, Platform, Vibration } from 'react-native';
+import { Guide, type Buzz, type GuideEvent, type NavState } from '../lib/guide.ts';
+import { getActiveRoute, setActiveRoute } from '../lib/savedRoutes.ts';
+import { makePlan, routeBetween, type Fetcher, type LL } from '../lib/planner.ts';
+import { lockEnd, lockUpdate } from './lockscreen.ts';
 
 // Felt in the hand or pocket: buzzes on start, pause, resume, finish, GPS lock and every km.
 const buzz = (kind: 'start' | 'tap' | 'split' | 'done') => {
@@ -42,11 +46,12 @@ export interface Live {
   splitM: number; // 1000 (run/bike) or 100 (swim)
   splits: number[]; // seconds for each completed km (or 100 m)
   gpsReady: boolean; // false until the GPS has a solid lock; nothing counts before that
+  nav: NavState | null; // following a planned route: next turn, off route, what is left (v1.5.0)
 }
 
 const blank = (): Live => ({
   id: null, sport: 'run', status: 'idle', startedAt: 0, autoPaused: false, distanceM: 0, activeMs: 0,
-  lastSpeedMs: 0, gpsAccuracy: null, path: [], mode: 'none', splitM: 1000, splits: [], gpsReady: false,
+  lastSpeedMs: 0, gpsAccuracy: null, path: [], mode: 'none', splitM: 1000, splits: [], gpsReady: false, nav: null,
 });
 
 let live: Live = blank();
@@ -90,6 +95,129 @@ function speak(text: string) {
   } catch {
     // speech is optional
   }
+}
+
+// ---------- route guide (v1.5.0) ----------
+let guide: Guide | null = null;
+let lastPos: LL | null = null;
+let rejoinBusy = false;
+let rejoinAt = 0;
+let rerouteBusy = false;
+
+const netFetch: Fetcher = async (url, init) => {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 25000);
+  try { return await fetch(url, { ...init, signal: ctrl.signal }); } finally { clearTimeout(t); }
+};
+
+/** Buzz patterns you can tell apart in a pocket: 2 = left, 3 = right, long = turn around / off route. */
+function navBuzz(b: Buzz) {
+  if (!getSettings().routeBuzz) return;
+  try {
+    if (AppState.currentState === 'active' && (b === 'soft' || b === 'ok')) {
+      if (b === 'soft') Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      else Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      return;
+    }
+    // Vibration also works with the screen locked (Haptics only while the app is open).
+    const P: Record<Buzz, number[]> = {
+      soft: [0, 300],
+      left: [0, 400, 250, 400],
+      right: [0, 400, 250, 400, 250, 400],
+      around: [0, 1000, 300, 1000],
+      warn: [0, 1000, 300, 1000],
+      ok: [0, 200, 150, 200],
+    };
+    Vibration.vibrate(Platform.OS === 'android' ? P[b] : P[b].map((x, i) => (i % 2 ? x : Math.max(x, 1))));
+  } catch { /* buzzing is optional */ }
+}
+
+function navSay(text: string) {
+  if (!getSettings().routeVoice) return;
+  try { Speech.speak(text, { language: 'en-GB', rate: 1.0 }); } catch { /* optional */ }
+}
+
+function startGuide() {
+  const r = getActiveRoute();
+  guide = r && (live.sport === 'bike' || live.sport === 'run') && r.coords.length > 1 ? new Guide(r.coords, { sport: live.sport }) : null;
+  live.nav = guide ? guide.state(null) : null;
+  rejoinAt = 0;
+}
+
+/** Off the route: fetch a short road path back to it (never a whole new course). */
+async function fetchRejoin(p: LL) {
+  if (!guide || rejoinBusy) return;
+  rejoinBusy = true;
+  rejoinAt = Date.now();
+  const g = guide;
+  try {
+    const path = await routeBetween(live.sport === 'bike' ? 'bike' : 'run', p, g.rejoinTarget(), netFetch, getSettings().avoidSpots);
+    if (guide === g && g.isOff) { g.setRejoin(path); live.nav = g.state(lastPos); emit(); }
+  } catch { /* no signal: the voice still gives the direction */ }
+  rejoinBusy = false;
+}
+
+/** Off the route for 5 minutes: a new course from here to the finish, about as long as what was left. */
+async function reroute(p: LL) {
+  const r = getActiveRoute();
+  if (!guide || !r || rerouteBusy) return;
+  rerouteBusy = true;
+  const left = guide.state(p).leftM;
+  const end = r.coords[r.coords.length - 1];
+  try {
+    const plan = await makePlan({
+      sport: r.sport, kind: 'ab', style: r.style, targetM: Math.max(1000, left), start: p, end,
+      hotspots: getSettings().avoidHotspots, avoid: getSettings().avoidSpots,
+    }, netFetch);
+    if (plan.check.ok) {
+      const name = r.name.replace(/ \(new course\)$/, '');
+      await setActiveRoute({ ...r, id: `${r.id}-n${Date.now()}`, name: `${name} (new course)`, distanceM: plan.distanceM, ascentM: plan.ascentM, coords: plan.coords });
+      startGuide();
+      navSay(`New course. ${(plan.distanceM / 1000).toFixed(1)} kilometres to the finish.`);
+      navBuzz('ok');
+      emit();
+    }
+  } catch { /* keep guiding back to the old route */ }
+  rerouteBusy = false;
+}
+
+function runGuide(p: LL, t: number) {
+  if (!guide) return;
+  lastPos = p;
+  const ev: GuideEvent[] = guide.update(p, t);
+  for (const e of ev) {
+    navSay(e.text);
+    navBuzz(e.buzz);
+    if (e.kind === 'off') fetchRejoin(p);
+    if (e.kind === 'reroute') reroute(p);
+  }
+  // still off: refresh the way back every minute (you may have ridden on)
+  if (guide.isOff && Date.now() - rejoinAt > 60000) fetchRejoin(p);
+  live.nav = guide.state(p);
+}
+
+// ---------- lock screen numbers (v1.5.0) ----------
+const TURN_SHORT: Record<string, string> = { left: 'Left', right: 'Right', 'sharp left': 'Sharp left', 'sharp right': 'Sharp right', 'slight left': 'Keep left', 'slight right': 'Keep right', around: 'Turn around' };
+function lock(force = false) {
+  if (!live.id || live.sport === 'swim_pool') return;
+  const paused = live.status === 'paused' || live.autoPaused || !live.gpsReady;
+  const secs = activeSeconds();
+  const bike = live.sport === 'bike', swim = live.sport.startsWith('swim');
+  const avg = secs > 0 ? live.distanceM / secs : 0;
+  const n = live.nav;
+  const near = (m: number) => (m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m / 10) * 10} m`);
+  const next = !n ? '' : n.off ? `Off route · ${near(n.offM)}` : n.nextDir && n.nextInM != null ? `${TURN_SHORT[n.nextDir]} in ${near(n.nextInM)}` : '';
+  lockUpdate({
+    title: bike ? 'Ride' : live.sport === 'run' ? 'Run' : 'Swim',
+    startMs: Date.now() - secs * 1000,
+    paused,
+    pausedText: fmtDuration(secs),
+    dist: swim ? `${Math.round(live.distanceM)}` : (live.distanceM / 1000).toFixed(2),
+    distUnit: swim ? 'm' : 'km',
+    pace: bike ? kmh(avg).toFixed(1) : fmtPace(avg, swim ? 100 : 1000),
+    paceUnit: bike ? 'km/h avg' : swim ? '/100m avg' : '/km avg',
+    next,
+  }, force);
 }
 
 function callout() {
@@ -151,11 +279,13 @@ export function handleLocations(locs: Location.LocationObject[]) {
     }
     live.gpsReady = filter.ready;
     live.autoPaused = live.gpsReady && !filter.moving;
+    if (live.gpsReady && guide && (raw.acc == null || raw.acc <= 30)) runGuide({ lat: raw.lat, lon: raw.lon }, raw.t);
     if (!wasReady && live.gpsReady) { speak('GPS locked'); buzz('tap'); }
     else if (wasReady && wasAuto !== live.autoPaused) speak(live.autoPaused ? 'Auto paused' : 'Resumed');
   }
   live.lastSpeedMs = currentSpeed();
   emit();
+  lock();
 }
 
 /** Current speed (m/s) from real distance over the last 10 s; 0 when standing still. */
@@ -236,11 +366,13 @@ export async function start(sport: Sport) {
   createSession(id, sport, now);
   live = { ...blank(), id, sport, status: 'recording', startedAt: now, splitM: sport.startsWith('swim') ? 100 : 1000 };
   resetCounters(sport);
+  startGuide();
   tickAt = now;
   emit();
   await startGps(sport);
   speak(`${sport === 'bike' ? 'Ride' : sport === 'run' ? 'Run' : 'Swim'} started`);
   emit();
+  lock(true);
 }
 
 export function pause() {
@@ -258,6 +390,7 @@ export function pause() {
   filter.breakSegment();
   speak('Paused');
   emit();
+  lock(true);
 }
 
 export function resume() {
@@ -269,6 +402,7 @@ export function resume() {
   if (live.id) setStatus(live.id, 'recording');
   speak('Resumed');
   emit();
+  lock(true);
 }
 
 /** Live clock for the screen (adds the time since the last fix). */
@@ -319,6 +453,8 @@ export async function finish(): Promise<{ id: string; stats: Stats } | null> {
     // records are optional
   }
   finishSession(id, Date.now(), meta, stats);
+  guide = null;
+  lockEnd();
   speak(`Finished. ${(stats.distanceM / 1000).toFixed(2)} kilometres.${pbText}`);
   live = blank();
   emit();
@@ -345,6 +481,7 @@ export async function restore(): Promise<boolean> {
     splits: stats.splits.filter((x) => x.distanceM >= unit - 1).map((x) => x.durationS),
   };
   resetCounters(row.sport);
+  startGuide();
   const part = stats.splits[stats.splits.length - 1];
   if (part && part.distanceM < unit - 1) { splitD = part.distanceM; splitT = part.durationS; }
   const last = points[points.length - 1];
@@ -358,5 +495,6 @@ export async function restore(): Promise<boolean> {
   tickAt = Date.now();
   await startGps(row.sport);
   emit();
+  lock(true);
   return true;
 }

@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.5.0
+
+- **Routes with far fewer turns.** The route maker now charges a lot for every turn and for every change onto another kind of road, so it keeps you on long straight roads. Runs get this too (the old running profile counted turns as free). Loops go through 2 turn points (a long triangle) instead of 3, and every route is tried in a few directions and the one with the fewest turns per km wins. Measured on 11 Dec 2026: Melville to Bryanston 21 turns before, 12 on Quiet roads, 4 on Straight & fast; a 10 km run loop in Parkhurst 24 turns before, 11 now.
+  - **Quiet roads** keeps quiet roads first and cuts turns where it can. **Straight & fast** (was Fast roads) takes the long straight roads even when they are busier.
+  - The route card shows the number of **Turns** next to Distance and Climb.
+- **Elevation chart** on the route card: taller, km marks, every climb shaded, and the biggest climb named (height gained, length, where it starts, average and steepest gradient). Hills are never avoided.
+- **Turn alerts while you follow a route**, by voice and by buzz, each with its own switch (Settings > Following a route, and on the live screen): "In 300 metres, turn left" and "Turn left now" (runs: 150 m and 20 m). Buzzes you can feel in a pocket: 2 = left, 3 = right, long = turn around or off route. A banner on the live screen shows the next turn and how far.
+- **Off the route: led back to it, not sent somewhere new.** After 10 s more than 40 m off (runs 30 m), it says so and fetches a short road path back to the route about 150 m ahead of where you left it (a dashed blue line on the map, with its own turn alerts; without signal the voice gives the direction). "Back on the route" when you are. Only when you stay off for 5 minutes does it make a new course from where you are to the finish, about as long as what was left.
+- **Lock screen numbers** while recording: on iPhone a Live Activity (time ticking, distance, average pace or speed, next turn; also in the Dynamic Island), on Android a quiet notification with the same numbers. Switch: Settings > Following a route > Lock screen numbers.
+- **Own route server, ready to switch on.** The app can use its own route server (Settings > Route server) and falls back to the free public one when it is down or busy. The server itself (BRouter with South Africa's maps) is packaged in the project's `tools/route-server`; it is not running anywhere yet.
+
 ## 1.4.0
 
 - **Android version.** Same app on Android phones (package `com.mzansigo.app`), built by GitHub Actions next to the iPhone build and signed with the private Mzansi Go key, so later Android updates install over it.
