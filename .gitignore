@@ -46,3 +46,6 @@ yarn-error.*
 
 # Claude Code settings never live in this project
 .claude/
+
+# developer credit for the opening screen: made by the build from a private secret, never committed
+src/credit.local.ts

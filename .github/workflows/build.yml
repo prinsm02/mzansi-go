@@ -32,6 +32,11 @@ jobs:
       - name: Unit tests (GPS maths, GPX, CSV, route planner)
         run: node --experimental-strip-types --test src/lib/geo.test.ts src/lib/route.test.ts src/lib/acwr.test.ts src/lib/planner.test.ts src/lib/cues.test.ts src/lib/guide.test.ts src/lib/climbs.test.ts
 
+      - name: Developer credit (only if the secret exists)
+        env:
+          DEVELOPER_CREDIT: ${{ secrets.DEVELOPER_CREDIT }}
+        run: node .github/scripts/credit.mjs
+
       - name: Generate the native iOS project
         run: npx expo prebuild --platform ios --clean --no-install
 
@@ -89,6 +94,11 @@ jobs:
         env:
           GOOGLE_MAPS_ANDROID_KEY: ${{ secrets.GOOGLE_MAPS_ANDROID_KEY }}
         run: node .github/scripts/maps-key.mjs
+
+      - name: Developer credit (only if the secret exists)
+        env:
+          DEVELOPER_CREDIT: ${{ secrets.DEVELOPER_CREDIT }}
+        run: node .github/scripts/credit.mjs
 
       - name: Generate the native Android project
         run: npx expo prebuild --platform android --clean --no-install

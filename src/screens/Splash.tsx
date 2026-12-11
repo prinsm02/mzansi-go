@@ -2,6 +2,9 @@
 import React, { useEffect, useRef } from 'react';
 import { Animated, Image, Text, View } from 'react-native';
 import { C } from '../ui/kit.tsx';
+// The developer credit lines live outside the public code: src/credit.local.ts is made by the build from a private
+// GitHub secret (DEVELOPER_CREDIT) and is git-ignored, so the public repo carries no personal name.
+import { CREDIT_LINES } from '../credit.local.ts';
 
 export default function Splash() {
   const fade = useRef(new Animated.Value(0)).current;
@@ -20,7 +23,9 @@ export default function Splash() {
           MZANSI <Text style={{ color: C.red }}>GO</Text>
         </Text>
         <View style={{ alignItems: 'center', gap: 3, marginTop: -6 }}>
-          <Text style={{ color: C.dim, fontSize: 12, fontStyle: 'italic' }}>Run · Ride · Swim</Text>
+          {CREDIT_LINES.length ? CREDIT_LINES.map((t, i) => (
+            <Text key={i} style={{ color: i ? '#555' : C.dim, fontSize: i ? 11 : 12, fontStyle: 'italic' }}>{t}</Text>
+          )) : <Text style={{ color: C.dim, fontSize: 12, fontStyle: 'italic' }}>Run · Ride · Swim</Text>}
         </View>
       </Animated.View>
     </View>
