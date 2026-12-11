@@ -38,6 +38,7 @@ export interface Settings {
   routeBuzz: boolean; // following a route: buzzes for turns (2 = left, 3 = right) and off route (v1.5.0)
   routeServer: string; // own route server (https, ends in /brouter); empty = the app's default; public brouter.de is the fallback
   lockScreen: boolean; // live numbers on the lock screen while recording (v1.5.0)
+  batterySaver: boolean; // v1.5.1: live screen dims after 15 s, light map, no second GPS, normal GPS mode
 }
 
 export const DEFAULTS: Settings = {
@@ -68,6 +69,7 @@ export const DEFAULTS: Settings = {
   routeBuzz: true,
   routeServer: '',
   lockScreen: true,
+  batterySaver: true,
 };
 
 // Storage keys keep their first-version names on purpose: renaming them would wipe the

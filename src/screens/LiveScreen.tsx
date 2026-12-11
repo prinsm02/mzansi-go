@@ -1,14 +1,16 @@
 // Live: the time is the hero, distance + pace under it, then time and pace per km. Nothing else.
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import MapView, { Polyline } from 'react-native-maps';
+import MapView, { Circle, Polyline } from 'react-native-maps';
 import { MAP_LOOK, MAPS_OK, NO_MAP_NOTE, PathSketch } from '../ui/maps.tsx';
 import { useKeepAwake } from 'expo-keep-awake';
 import { BackBar, Btn, C, Hero, HoldBtn, Stat, T } from '../ui/kit.tsx';
 import { activeSeconds, currentSpeed, getLive, onLive, pause, resume, finish, type Live } from '../tracking/tracker.ts';
 import { getSettings, onSettings, saveSettings } from '../lib/settings.ts';
 import type { TurnDir } from '../lib/cues.ts';
+import { dist } from '../lib/cues.ts';
+import { useSaverDim } from '../ui/saver.ts';
 import { getActiveRoute } from '../lib/savedRoutes.ts';
 import { fmtDuration, fmtPace, kmh, SPORT_LABEL } from '../lib/geo.ts';
 
@@ -37,8 +39,10 @@ export default function LiveScreen({ onFinished, onBack }: { onFinished: (id: st
   const [, setNow] = useState(0);
   const map = useRef<MapView>(null);
   const guide = getActiveRoute(); // route from the planner, drawn under your own line (read every render: a new course replaces it)
-  const guideLine = guide ? guide.coords.map((p) => ({ latitude: p.lat, longitude: p.lon })) : null;
-  const rejoinLine = live.nav?.rejoin ? live.nav.rejoin.map((p) => ({ latitude: p.lat, longitude: p.lon })) : null;
+  const saver = s.batterySaver;
+  // Lines for the map are built once (not every second), so the map is not redrawn on every tick.
+  const guideLine = useMemo(() => (guide ? guide.coords.map((p) => ({ latitude: p.lat, longitude: p.lon })) : null), [guide?.id]);
+  const rejoinLine = useMemo(() => (live.nav?.rejoin ? live.nav.rejoin.map((p) => ({ latitude: p.lat, longitude: p.lon })) : null), [live.nav?.rejoin]);
 
   useEffect(() => {
     const off = onLive(setLive);
@@ -46,10 +50,35 @@ export default function LiveScreen({ onFinished, onBack }: { onFinished: (id: st
     return () => { off(); clearInterval(t); };
   }, []);
 
+  // Battery saver (v1.5.1): the map catches up every 10 s (every 2 s within 200 m of a turn or when off the route),
+  // with your line thinned to a point every 15 m. Without saver: every GPS fix, as before.
+  const [mapTick, setMapTick] = useState(0);
+  const urgent = !!live.nav && (live.nav.off || (live.nav.nextInM != null && live.nav.nextInM < 200));
+  useEffect(() => {
+    if (!saver) return;
+    const t = setInterval(() => setMapTick((n) => n + 1), urgent ? 2000 : 10000);
+    return () => clearInterval(t);
+  }, [saver, urgent]);
+  const mapKey = saver ? mapTick : live.path.length;
+  const myLine = useMemo(() => {
+    if (!saver) return live.path;
+    const out: { latitude: number; longitude: number }[] = [];
+    for (const p of live.path) {
+      const q = out[out.length - 1];
+      if (!q || dist({ lat: q.latitude, lon: q.longitude }, { lat: p.latitude, lon: p.longitude }) >= 15) out.push(p);
+    }
+    const last = live.path[live.path.length - 1];
+    if (last && out[out.length - 1] !== last) out.push(last);
+    return out;
+  }, [mapKey, saver]);
+
   useEffect(() => {
     const last = live.path[live.path.length - 1];
-    if (last && map.current) map.current.animateCamera({ center: last }, { duration: 500 });
-  }, [live.path.length]);
+    if (last && map.current) map.current.animateCamera({ center: last }, { duration: saver ? 0 : 500 });
+  }, [mapKey]);
+
+  // Battery saver: screen dims after 15 s without a touch; a tap or a turn alert lights it up.
+  const wake = useSaverDim(saver, live.navPing);
 
   const secs = activeSeconds();
   const speedNow = currentSpeed();
@@ -64,7 +93,7 @@ export default function LiveScreen({ onFinished, onBack }: { onFinished: (id: st
   const best = live.splits.length ? Math.min(...live.splits) : 0;
 
   return (
-    <SafeAreaView style={T.screen}>
+    <SafeAreaView style={[T.screen, saver ? { backgroundColor: '#000' } : null]} onTouchStart={wake}>
       {s.keepScreenOn ? <KeepAwake /> : null}
       <BackBar onBack={onBack} title="still recording" />
       <View style={{ flex: 1, padding: 20, gap: 14 }}>
@@ -97,14 +126,15 @@ export default function LiveScreen({ onFinished, onBack }: { onFinished: (id: st
           live.path.length > 0 || guideLine ? (
             !MAPS_OK ? (
               <PathSketch height={guide ? 200 : 150} note={live.path.length < 2 ? NO_MAP_NOTE : undefined}
-                lines={[...(guideLine ? [{ coords: guideLine, color: 'rgba(240,240,240,0.45)', width: 6 }] : []), ...(rejoinLine ? [{ coords: rejoinLine, color: '#4a9eff', width: 4 }] : []), { coords: live.path, color: C.coral, width: 4 }]}
+                lines={[...(guideLine ? [{ coords: guideLine, color: 'rgba(240,240,240,0.45)', width: 6 }] : []), ...(rejoinLine ? [{ coords: rejoinLine, color: '#4a9eff', width: 4 }] : []), { coords: myLine, color: C.coral, width: 4 }]}
                 dots={live.path.length ? [{ at: live.path[live.path.length - 1], color: '#4a9eff', r: 7 }] : []} />
             ) :
-            <MapView ref={map} style={{ height: guide ? 200 : 150, borderRadius: 12 }} showsUserLocation followsUserLocation={!live.path.length} {...MAP_LOOK}
+            <MapView ref={map} style={{ height: guide ? 200 : 150, borderRadius: 12 }} showsUserLocation={!saver} followsUserLocation={!saver && !live.path.length} {...MAP_LOOK}
               initialCamera={{ center: live.path[0] ?? guideLine![0], zoom: guide ? 15 : 16, heading: 0, pitch: 0 }}>
               {guideLine ? <Polyline coordinates={guideLine} strokeColor="rgba(240,240,240,0.55)" strokeWidth={6} /> : null}
               {rejoinLine ? <Polyline coordinates={rejoinLine} strokeColor="#4a9eff" strokeWidth={4} lineDashPattern={[8, 6]} /> : null}
-              {live.path.length > 1 ? <Polyline coordinates={live.path} strokeColor={C.coral} strokeWidth={4} /> : null}
+              {myLine.length > 1 ? <Polyline coordinates={myLine} strokeColor={C.coral} strokeWidth={4} /> : null}
+              {saver && myLine.length ? <Circle center={myLine[myLine.length - 1]} radius={7} strokeColor="#ffffff" strokeWidth={2} fillColor="#4a9eff" /> : null}
             </MapView>
           ) : (
             <View style={{ height: 150, borderRadius: 12, backgroundColor: C.card, borderWidth: 1, borderColor: C.line, alignItems: 'center', justifyContent: 'center', padding: 16 }}>

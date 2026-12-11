@@ -47,11 +47,12 @@ export interface Live {
   splits: number[]; // seconds for each completed km (or 100 m)
   gpsReady: boolean; // false until the GPS has a solid lock; nothing counts before that
   nav: NavState | null; // following a planned route: next turn, off route, what is left (v1.5.0)
+  navPing: number; // goes up on every turn alert / off / back on route: wakes a dimmed screen (v1.5.1)
 }
 
 const blank = (): Live => ({
   id: null, sport: 'run', status: 'idle', startedAt: 0, autoPaused: false, distanceM: 0, activeMs: 0,
-  lastSpeedMs: 0, gpsAccuracy: null, path: [], mode: 'none', splitM: 1000, splits: [], gpsReady: false, nav: null,
+  lastSpeedMs: 0, gpsAccuracy: null, path: [], mode: 'none', splitM: 1000, splits: [], gpsReady: false, nav: null, navPing: 0,
 });
 
 let live: Live = blank();
@@ -185,6 +186,7 @@ function runGuide(p: LL, t: number) {
   if (!guide) return;
   lastPos = p;
   const ev: GuideEvent[] = guide.update(p, t);
+  if (ev.length) live.navPing++;
   for (const e of ev) {
     navSay(e.text);
     navBuzz(e.buzz);
@@ -318,7 +320,9 @@ async function startGps(sport: Sport) {
     try { if (await Pedometer.isAvailableAsync()) stepSub = Pedometer.watchStepCount((r) => { liveSteps = r.steps; }); } catch { /* cadence is optional */ }
   }
   const opts = {
-    accuracy: Location.Accuracy.BestForNavigation,
+    // Battery saver (v1.5.1): 'Highest' = the GPS's normal best mode, still about one fix a second; BestForNavigation
+    // adds car-navigation extras meant for a phone on a charger.
+    accuracy: getSettings().batterySaver ? Location.Accuracy.Highest : Location.Accuracy.BestForNavigation,
     distanceInterval: 0, // every fix (~1 per second): the filter decides what counts, and auto-pause needs fixes while standing
     activityType: Location.ActivityType.Fitness,
     pausesUpdatesAutomatically: false,

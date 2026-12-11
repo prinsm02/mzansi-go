@@ -65,6 +65,7 @@ export default function SettingsScreen({ onBack, onRerunWizard }: { onBack: () =
         <Row label="Live map" value={s.showMap} onChange={(v) => set({ showMap: v })} />
         <Row label="Auto-pause" hint="Stops the clock when you stand still" value={s.autoPause} onChange={(v) => set({ autoPause: v })} />
         <Row label="Keep screen on" hint="Off = the phone can lock and GPS keeps recording" value={s.keepScreenOn} onChange={(v) => set({ keepScreenOn: v })} />
+        <Row label="Battery saver" hint="Screen dims after 15 s (tap to wake), lighter map, GPS in its normal best mode" value={s.batterySaver} onChange={(v) => set({ batterySaver: v })} />
 
         <Text style={[T.label, { marginTop: 24, color: C.gold }]}>Voice</Text>
         <Row label="Voice callouts" value={s.voice} onChange={(v) => set({ voice: v })} />

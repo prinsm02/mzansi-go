@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.1
+
+- **Battery saver** (on by default, Settings > Live screen > Battery saver), for rides and runs with the app open on screen:
+  - The live screen **dims after 15 s** without a touch. A tap, or a turn / off-route alert, brings it back to full brightness for another 15 s. The phone's own brightness comes back when you leave the live screen or finish.
+  - **True black** live screen (an OLED screen uses almost no power for black).
+  - **Lighter map:** it catches up every 10 s instead of on every GPS fix (every 2 s near a turn or when off the route), your line is thinned to a point every 15 m, and the map no longer runs its own second GPS for the blue dot (a dot is drawn from the recording instead).
+  - **GPS in its normal best mode** instead of the car-navigation mode. Still about one fix a second, so distance, splits and auto-pause are as accurate as before.
+
 ## 1.5.0
 
 - **Routes with far fewer turns.** The route maker now charges a lot for every turn and for every change onto another kind of road, so it keeps you on long straight roads. Runs get this too (the old running profile counted turns as free). Loops go through 2 turn points (a long triangle) instead of 3, and every route is tried in a few directions and the one with the fewest turns per km wins. Measured on 11 Dec 2026: Melville to Bryanston 21 turns before, 12 on Quiet roads, 4 on Straight & fast; a 10 km run loop in Parkhurst 24 turns before, 11 now.
