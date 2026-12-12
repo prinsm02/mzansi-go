@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5.6
+
+- **Clean session charts.** Speed / pace and elevation over a whole ride are now a thin sharp line instead of a row of glowing dots that smudged together; the dot only shows where you touch the chart. Short charts (Stats) keep their dots.
+- **No GPS spikes in the speed line.** A 100 m stretch where the GPS jumped (it showed 80 to 90 km/h on a 25 km/h ride) is replaced by the speed around it; real slow climbs and fast descents stay.
+
 ## 1.5.5
 
 - **Come-back detours caught everywhere.** The check now looks every 5 m with a 30 m margin, so a side road or driveway ridden in and out (also when in and out are on the two sides of its mouth) is cut out, up to 3 km long. Six test loops from Linden: the 400 to 900 m in-and-out side trips at turn points are gone.

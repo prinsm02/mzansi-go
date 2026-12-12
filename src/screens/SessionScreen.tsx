@@ -12,7 +12,7 @@ import RouteMap from '../ui/RouteMap.tsx';
 import Chart from '../ui/Chart.tsx';
 import { deleteSession, getPoints, getSession, updateMeta } from '../lib/db.ts';
 import { buildGpx, baseName, type SessionMeta } from '../lib/export.ts';
-import { fmtDuration, fmtPace, kmh, profile, SPORT_LABEL, type Stats } from '../lib/geo.ts';
+import { despike, fmtDuration, fmtPace, kmh, profile, SPORT_LABEL, type Stats } from '../lib/geo.ts';
 import { routeName, samplePoints } from '../lib/route.ts';
 import { syncAll } from '../lib/github.ts';
 
@@ -29,7 +29,11 @@ export default function SessionScreen({ id, onClose, fresh }: { id: string; onCl
   const [page, setPage] = useState(0);
   const stats: Stats = useMemo(() => JSON.parse(row?.stats ?? '{}'), [id]);
   const points = useMemo(() => getPoints(id), [id]);
-  const series = useMemo(() => profile(points, meta.sport?.startsWith('swim') ? 50 : 100), [points]);
+  const series = useMemo(() => {
+    const s = profile(points, meta.sport?.startsWith('swim') ? 50 : 100);
+    const clean = despike(s.map((p) => p.speed)); // GPS jumps out of the speed line
+    return s.map((p, i) => ({ ...p, speed: clean[i] }));
+  }, [points]);
   const [naming, setNaming] = useState(false);
 
   // Route name from the suburbs (or roads) along the way, looked up once when the route has no name yet.

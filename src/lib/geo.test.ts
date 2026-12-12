@@ -255,3 +255,12 @@ test('totals: week (Mon-Sun) and month per sport plus combined', async () => {
   assert.deepEqual([t.week.run, t.week.bike, t.week.all, t.week.sessions], [10, 10, 20, 2]);
   assert.deepEqual([t.month.run, t.month.bike, t.month.all, t.month.sessions], [10, 50, 60, 3]);
 });
+
+test('despike: GPS jumps leave the speed line, real changes stay', async () => {
+  const { despike } = await import('./geo.ts');
+  const v = [7, 7.2, 6.9, 25, 7.1, 7, 7.3, 7, 22, 7.2];
+  const c = despike(v);
+  assert.ok(Math.max(...c) < 8, String(c));
+  const climb = [8, 8, 8, 8, 4, 4, 4, 4, 4, 8, 8, 8]; // a slow climb is real
+  assert.deepEqual(despike(climb), climb);
+});

@@ -27,7 +27,13 @@ function smooth(pts: { x: number; y: number }[]): string {
 }
 
 /** The dashboard's white point with its soft white glow. */
-function GlowDot({ x, y, on }: { x: number; y: number; on?: boolean }) {
+function GlowDot({ x, y, on, small }: { x: number; y: number; on?: boolean; small?: boolean }) {
+  if (small) return (
+    <G>
+      <Circle cx={x} cy={y} r={7} fill="rgba(255,255,255,0.18)" />
+      <Circle cx={x} cy={y} r={3.5} fill="#fff" />
+    </G>
+  );
   return (
     <G>
       <Circle cx={x} cy={y} r={on ? 14 : 9} fill="rgba(255,255,255,0.10)" />
@@ -266,6 +272,7 @@ export default function Chart({
   const continuous = fill && points.length > 1 && points.every((p) => p.y != null && Number.isFinite(p.y));
   const area = continuous ? `${d} L${lastX.toFixed(1)},${baseline} L${firstX.toFixed(1)},${baseline} Z` : '';
   const chosen = shown != null ? points[shown] : null;
+  const dense = n > 30;
 
   return (
     <View>
@@ -291,15 +298,17 @@ export default function Chart({
         })}
         <Axis domain={domain} yOf={yOf} yFormat={yFormat} plotW={plotW} plotH={height} slot={slot} n={n} everyLabel={minSlot > 0} labels={points.map((p) => p.xLabel)} />
         {area ? <Path d={area} fill={`url(#${gid})`} /> : null}
-        {d ? <Path d={d} stroke={color} strokeWidth={3} fill="none" strokeLinejoin="round" strokeLinecap="round" /> : null}
+        {d ? <Path d={d} stroke={color} strokeWidth={dense ? 1.6 : 3} fill="none" strokeLinejoin="round" strokeLinecap="round" /> : null}
         {points.map((p, i) => {
           if (p.y == null || !Number.isFinite(p.y)) return null;
+          // Many points (a whole ride): a thin clean line, a dot only where you touch it.
+          if (dense && shown !== i) return null;
           const x = GUTTER + slot * i + slot / 2;
           const y = yOf(p.y);
           const on = shown === i;
           return (
             <G key={i}>
-              <GlowDot x={x} y={y} on={on} />
+              <GlowDot x={x} y={y} on={on} small={dense} />
               {showPointLabels && p.valueLabel ? (
                 <SvgText x={x} y={Math.max(11, y - 14)} fill={C.text} fontSize={10} fontWeight="700" textAnchor="middle">{p.valueLabel}</SvgText>
               ) : null}

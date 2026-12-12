@@ -305,6 +305,20 @@ export interface ProfilePoint {
 }
 
 /** Distance-based series for the summary graphs: one point per `bucketM` metres of moving distance. */
+/**
+ * GPS spikes out of a speed line (v1.5.6): a 100 m stretch where the GPS jumped reads 80-90 km/h. Any value more
+ * than 1.6 times the median of its 7 neighbours is replaced by that median. Real speed changes stay (they last).
+ */
+export function despike(v: number[], window = 7, factor = 1.6): number[] {
+  const h = Math.floor(window / 2);
+  return v.map((x, i) => {
+    const near = v.slice(Math.max(0, i - h), i + h + 1).filter((y) => y > 0).sort((a, b) => a - b);
+    if (near.length < 3 || !(x > 0)) return x;
+    const med = near[Math.floor(near.length / 2)];
+    return x > med * factor ? med : x;
+  });
+}
+
 export function profile(points: TrackPoint[], bucketM = 100): ProfilePoint[] {
   const out: ProfilePoint[] = [];
   let dist = 0, bD = 0, bT = 0, altSum = 0, altN = 0;
