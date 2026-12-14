@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5.7
+
+- **Distance marks on the session map.** After a run or ride the route map shows a small numbered circle at every 2 km (sessions up to 15 km), 5 km (up to 50 km) or 10 km (longer), counted the same way as the session distance. A mark right next to the finish is left out so it does not cover the finish pin.
+- **Version in Settings** (bottom of the page), so you can see which version is on the phone.
+
 ## 1.5.6
 
 - **Clean session charts.** Speed / pace and elevation over a whole ride are now a thin sharp line instead of a row of glowing dots that smudged together; the dot only shows where you touch the chart. Short charts (Stats) keep their dots.

@@ -5,7 +5,7 @@ import { Pressable, Text, View } from 'react-native';
 import MapView, { Marker, Polyline } from 'react-native-maps';
 import { C, T } from './kit.tsx';
 import { MAP_LOOK, MAPS_OK, PathSketch } from './maps.tsx';
-import { paceRuns, runsUpTo, TIER_COLOR, type LatLng } from '../lib/route.ts';
+import { kmMarks, paceRuns, runsUpTo, TIER_COLOR, type LatLng } from '../lib/route.ts';
 import type { TrackPoint } from '../lib/geo.ts';
 
 const PLAY_MS = 7000;
@@ -14,6 +14,7 @@ export default function RouteMap({ points, height }: { points: TrackPoint[]; hei
   const map = useRef<MapView>(null);
   const path = useMemo<LatLng[]>(() => points.filter((p) => p.moving).map((p) => ({ latitude: p.lat, longitude: p.lon })), [points]);
   const { runs, steps } = useMemo(() => paceRuns(points), [points]);
+  const marks = useMemo(() => kmMarks(points), [points]); // 2 / 5 / 10 km marks (v1.5.7)
   const [shown, setShown] = useState<number | null>(null); // null = plain route, else steps drawn so far
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -48,7 +49,7 @@ export default function RouteMap({ points, height }: { points: TrackPoint[]; hei
     return (
       <PathSketch height={height}
         lines={runs.length ? runs.map((r) => ({ coords: r.coords, color: TIER_COLOR[r.tier], width: 5 })) : [{ coords: path, color: C.coral }]}
-        dots={[{ at: path[0], color: '#44dd88' }, { at: path[path.length - 1], color: '#ff4444' }]} />
+        dots={[...marks.map((m) => ({ at: m.at, color: '#ffffff', r: 4 })), { at: path[0], color: '#44dd88' }, { at: path[path.length - 1], color: '#ff4444' }]} />
     );
   }
   const playing = shown != null;
@@ -85,6 +86,13 @@ export default function RouteMap({ points, height }: { points: TrackPoint[]; hei
           ) : (
             <Polyline coordinates={path} strokeColor={C.coral} strokeWidth={4} />
           )}
+          {marks.map((m) => (
+            <Marker key={m.km} coordinate={m.at} anchor={{ x: 0.5, y: 0.5 }} tracksViewChanges={false}>
+              <View style={{ minWidth: 22, height: 22, paddingHorizontal: 4, borderRadius: 11, backgroundColor: '#0d0d0d', borderWidth: 1.5, borderColor: '#f0f0f0', alignItems: 'center', justifyContent: 'center' }}>
+                <Text style={{ color: '#f0f0f0', fontSize: 11, fontWeight: '800' }}>{m.km}</Text>
+              </View>
+            </Marker>
+          ))}
           <Marker coordinate={path[0]} pinColor="green" tracksViewChanges={false} />
           <Marker coordinate={path[path.length - 1]} pinColor="red" tracksViewChanges={false} />
         </MapView>

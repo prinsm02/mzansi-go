@@ -79,3 +79,15 @@ test('repo name accepts owner/name or a pasted link', () => {
   assert.equal(cleanRepo('my-data'), '');
   assert.equal(cleanRepo(''), '');
 });
+
+test('distance marks: every 2 km on a short run, 5 km on a ride, 10 km on a long ride', async () => {
+  const { kmMarks, markEvery } = await import('./route.ts');
+  assert.equal(markEvery(10000), 2000);
+  assert.equal(markEvery(40000), 5000);
+  assert.equal(markEvery(90000), 10000);
+  // 10.4 km straight north, a point every ~11 m
+  const pts = Array.from({ length: 937 }, (_, i) => ({ t: i * 1000, lat: -26 + 0.0001 * i, lon: 28, alt: null, acc: 5, speed: 3, moving: true }));
+  const m = kmMarks(pts as any);
+  assert.deepEqual(m.map((x) => x.km), [2, 4, 6, 8]); // 10 km is 400 m from the finish pin: left out so they do not overlap
+  assert.ok(Math.abs((m[0].at.latitude + 26) / 0.0001 * 11.12 - 2000) < 30);
+});

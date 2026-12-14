@@ -100,3 +100,32 @@ export function routeName(places: Place[]): string {
   if (suburbs.length === 1) return streets.length ? `${suburbs[0]}: ${streets.slice(0, 2).join(' / ')}` : suburbs[0];
   return streets.slice(0, 3).join(' / ');
 }
+
+// ---------- distance marks on the session map (v1.5.7, 14 Dec 2026) ----------
+/** Every 2 km up to 15 km, every 5 km up to 50 km, every 10 km beyond. */
+export function markEvery(totalM: number): number {
+  return totalM <= 15000 ? 2000 : totalM <= 50000 ? 5000 : 10000;
+}
+
+export interface KmMark { km: number; at: LatLng }
+
+/** Where each 2 / 5 / 10 km mark falls on the route, counted the same way as the session distance (moving points only). */
+export function kmMarks(points: TrackPoint[]): KmMark[] {
+  let total = 0;
+  for (let i = 1; i < points.length; i++) if (points[i - 1].moving && points[i].moving) total += haversine(points[i - 1], points[i]);
+  const step = markEvery(total);
+  const out: KmMark[] = [];
+  let d = 0, next = step;
+  for (let i = 1; i < points.length && next < total - step * 0.25; i++) {
+    const a = points[i - 1], b = points[i];
+    if (!(a.moving && b.moving)) continue;
+    const seg = haversine(a, b);
+    while (seg > 0 && d + seg >= next && next < total - step * 0.25) {
+      const f = (next - d) / seg;
+      out.push({ km: next / 1000, at: { latitude: a.lat + (b.lat - a.lat) * f, longitude: a.lon + (b.lon - a.lon) * f } });
+      next += step;
+    }
+    d += seg;
+  }
+  return out;
+}

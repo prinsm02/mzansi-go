@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { BackBar, Btn, C, Chip, T } from '../ui/kit.tsx';
 import { getSettings, getToken, saveSettings, setToken, type Settings } from '../lib/settings.ts';
 import { cleanRepo, setupProblem, syncAll, testConnection } from '../lib/github.ts';
+import { APP_VERSION } from '../version.ts';
 import type { Sport } from '../lib/geo.ts';
 
 export default function SettingsScreen({ onBack, onRerunWizard }: { onBack: () => void; onRerunWizard: () => void }) {
@@ -120,6 +121,7 @@ export default function SettingsScreen({ onBack, onRerunWizard }: { onBack: () =
         {msg ? <Text style={[T.body, { marginTop: 10, color: C.goldSoft }]}>{msg}</Text> : null}
 
         <View style={{ marginTop: 30, gap: 10 }}>
+          <Text style={[T.small, { textAlign: 'center' }]}>Mzansi Go version {APP_VERSION}</Text>
           <Btn title="RUN SET-UP AGAIN" kind="ghost" onPress={onRerunWizard} />
           <Btn title="DONE" onPress={onBack} />
         </View>
